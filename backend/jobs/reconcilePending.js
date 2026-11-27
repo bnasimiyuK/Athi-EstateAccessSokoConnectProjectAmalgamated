@@ -1,153 +1,365 @@
 /* ============================================================
    jobs/reconcilePending.js
-   Runs on a schedule. Finds mpesa_pending rows stuck at 'pending'
-   for longer than STALE_AFTER_MS and queries Safaricom's
-   Transaction Status API (via utils/mpesa.stkQuery) to see if
-   they were actually paid. If so, runs the same finalization
-   logic as the live callback.
+
+   Safely reconciles old mpesa_pending rows without repeatedly
+   querying Daraja and triggering its rate limit.
+
+   Behavior:
+   - Waits until a payment has been pending for 3 minutes.
+   - Queries at most one checkout per scheduler run.
+   - Waits 5 minutes before querying the same checkout again.
+   - Backs off for 10 minutes after an HTTP 429 response.
+   - Only marks known terminal failures as failed.
+   - Does not automatically abandon old pending payments; check
+     M-Pesa statements before resolving an unconfirmed payment.
    ============================================================ */
+
+"use strict";
 
 const { getPool } = require("../db");
 const mpesa = require("../utils/mpesa");
 
-// Consider a pending row "stale" after this many ms
-const STALE_AFTER_MS = 3 * 60 * 1000;      // 3 minutes
-// Give up trying after this many ms and mark as 'abandoned'
-const ABANDON_AFTER_MS = 60 * 60 * 1000;   // 1 hour
+const STALE_AFTER_MS = 3 * 60 * 1000;
+const RETRY_CHECKOUT_AFTER_MS = 5 * 60 * 1000;
+const RATE_LIMIT_BACKOFF_MS = 10 * 60 * 1000;
+const MAX_CANDIDATES = 50;
 
-// These are exposed by routes/mpesa.js so we reuse the EXACT same
-// finalization logic the live callback uses. No duplication.
-let finalizeBillPayment, finalizeInvoicePayment, finalizeSignupFromPayload;
+const TERMINAL_FAILURE_CODES = new Set([
+  "1032", // Customer cancelled
+  "1037", // STK request timed out
+  "2001", // Incorrect PIN / request rejected
+  "2035", // Customer does not exist in this Daraja environment
+]);
+
+// These maps intentionally throttle retries for this Node process.
+const checkoutNextAttemptAt = new Map();
+let globalNextQueryAt = 0;
+let reconcileInProgress = false;
+let timer = null;
+
+let finalizeBillPayment;
+let finalizeInvoicePayment;
+let finalizeSignupFromPayload;
+
 function loadFinalizers() {
-  if (finalizeBillPayment && finalizeInvoicePayment && finalizeSignupFromPayload) return;
-  const m = require("../routes/mpesa");
-  finalizeBillPayment       = m._finalizeBillPayment;
-  finalizeInvoicePayment    = m._finalizeInvoicePayment;
-  finalizeSignupFromPayload = m._finalizeSignupFromPayload;
-  if (!finalizeBillPayment) {
-    throw new Error("mpesa.js did not export finalizer functions. Did you add the exports?");
+  if (
+    finalizeBillPayment &&
+    finalizeInvoicePayment &&
+    finalizeSignupFromPayload
+  ) {
+    return;
   }
+
+  const routes = require("../routes/mpesa");
+
+  finalizeBillPayment = routes._finalizeBillPayment;
+  finalizeInvoicePayment = routes._finalizeInvoicePayment;
+  finalizeSignupFromPayload = routes._finalizeSignupFromPayload;
+
+  if (
+    !finalizeBillPayment ||
+    !finalizeInvoicePayment ||
+    !finalizeSignupFromPayload
+  ) {
+    throw new Error(
+      "Could not load payment finalizers exported by routes/mpesa.js."
+    );
+  }
+}
+
+function checkoutKey(value) {
+  return String(value || "").trim();
+}
+
+function isRateLimitError(error) {
+  return (
+    Number(error?.response?.status) === 429 ||
+    String(error?.response?.data?.fault?.detail?.errorcode || "")
+      .toLowerCase()
+      .includes("ratelimit")
+  );
+}
+
+function logDarajaFailure(error) {
+  return (
+    error?.response?.data ||
+    error?.darajaResponse ||
+    error?.message ||
+    "Unknown Daraja error"
+  );
+}
+
+async function markFailed(pool, checkoutId, resultCode, resultDesc) {
+  await pool
+    .request()
+    .input("checkoutId", checkoutId)
+    .input("resultCode", String(resultCode))
+    .input("resultDesc", String(resultDesc || "M-Pesa transaction failed").slice(0, 255))
+    .query(`
+      UPDATE mpesa_pending
+      SET status = 'failed',
+          result_code = @resultCode,
+          result_desc = @resultDesc,
+          updated_at = SYSUTCDATETIME()
+      WHERE checkout_request_id = @checkoutId
+        AND status = 'pending'
+    `);
+}
+
+async function markPaid(pool, checkoutId, receipt) {
+  await pool
+    .request()
+    .input("checkoutId", checkoutId)
+    .input("receipt", receipt)
+    .query(`
+      UPDATE mpesa_pending
+      SET status = 'paid',
+          mpesa_receipt = @receipt,
+          result_code = 0,
+          result_desc = 'Payment confirmed by Daraja query',
+          updated_at = SYSUTCDATETIME()
+      WHERE checkout_request_id = @checkoutId
+        AND status = 'pending'
+    `);
+}
+
+async function finalizeSuccessfulPayment(pool, row, queryResult) {
+  loadFinalizers();
+
+  const receipt =
+    queryResult.MpesaReceiptNumber ||
+    `RECON-${Date.now()}`;
+
+  if (row.purpose === "BILL") {
+    const plan = JSON.parse(row.signup_payload || "{}");
+    await finalizeBillPayment(pool, plan, receipt, row.phone);
+  } else if (
+    String(row.purpose || "").startsWith("INVOICE:")
+  ) {
+    const invoiceId = Number.parseInt(
+      String(row.purpose).split(":")[1],
+      10
+    );
+
+    if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
+      throw new Error(
+        `Invalid invoice reference for checkout ${row.checkout_request_id}.`
+      );
+    }
+
+    await finalizeInvoicePayment(
+      pool,
+      invoiceId,
+      receipt,
+      row.phone
+    );
+  } else {
+    const includeAHEWA = row.purpose === "AHE_REG+AHEWA_REG";
+    const payload = JSON.parse(row.signup_payload || "{}");
+
+    const result = await finalizeSignupFromPayload(
+      pool,
+      payload,
+      receipt,
+      row.phone,
+      includeAHEWA
+    );
+
+    await pool
+      .request()
+      .input("checkoutId", row.checkout_request_id)
+      .input("residentId", result.residentId)
+      .query(`
+        UPDATE mpesa_pending
+        SET resident_id = @residentId
+        WHERE checkout_request_id = @checkoutId
+      `);
+  }
+
+  await markPaid(pool, row.checkout_request_id, receipt);
+
+  console.log(
+    `[reconcile] payment confirmed for ${row.checkout_request_id}` +
+      (receipt ? `; receipt ${receipt}` : "")
+  );
 }
 
 async function reconcilePending() {
-  const pool = await getPool();
+  if (reconcileInProgress) {
+    console.log("[reconcile] previous run still active; skipping this tick");
+    return;
+  }
 
-  /* ---- Find stale pending rows ---- */
-  const stale = await pool.request()
-    .input("staleMs", STALE_AFTER_MS)
-    .query(`
-      SELECT TOP 20 *
-      FROM mpesa_pending
-      WHERE status = 'pending'
-        AND created_at < DATEADD(millisecond, -@staleMs, SYSUTCDATETIME())
-      ORDER BY created_at ASC
-    `);
+  reconcileInProgress = true;
 
-  if (!stale.recordset.length) return;
+  try {
+    const pool = await getPool();
 
-  console.log(`[reconcile] ${stale.recordset.length} stale pending row(s) found`);
-  loadFinalizers();
+    const result = await pool
+      .request()
+      .input("staleMs", STALE_AFTER_MS)
+      .input("maxCandidates", MAX_CANDIDATES)
+      .query(`
+        SELECT TOP (@maxCandidates) *
+        FROM mpesa_pending
+        WHERE status = 'pending'
+          AND created_at <
+              DATEADD(millisecond, -@staleMs, SYSUTCDATETIME())
+        ORDER BY created_at ASC
+      `);
 
-  for (const row of stale.recordset) {
-    try {
-      /* ---- Give up if too old ---- */
-      const ageMs = Date.now() - new Date(row.created_at).getTime();
-      if (ageMs > ABANDON_AFTER_MS) {
-        await pool.request()
-          .input("crid", row.checkout_request_id)
-          .query(`
-            UPDATE mpesa_pending
-            SET status = 'abandoned',
-                result_desc = 'Timed out after 1h with no callback',
-                updated_at = SYSUTCDATETIME()
-            WHERE checkout_request_id = @crid
-          `);
-        console.log(`[reconcile] abandoned ${row.checkout_request_id} (age ${Math.round(ageMs/60000)}m)`);
-        continue;
-      }
+    const candidates = result.recordset || [];
+    if (!candidates.length) return;
 
-      /* ---- Ask Safaricom: was this actually paid? ---- */
-      let status;
-      try {
-        status = await mpesa.stkQuery(row.checkout_request_id);
-      } catch (err) {
-        // Network / API error — log and retry next cycle
-        console.warn(`[reconcile] stkQuery failed for ${row.checkout_request_id}:`, err.message);
-        continue;
-      }
+    const now = Date.now();
 
-      /* ---- Not paid (still pending or terminal failure) ---- */
-      if (Number(status.ResultCode) !== 0) {
-        // 1032 = cancelled by user
-        // 1037 = timeout (user didn't enter PIN)
-        // 2001 = wrong PIN
-        // Any other non-zero = treat as terminal failure
-        const code = String(status.ResultCode);
-        const terminalFailure = ["1032", "1037", "2001"].includes(code);
+    // Remove old throttle entries once their checkout is no longer pending.
+    const activeIds = new Set(
+      candidates.map((row) => checkoutKey(row.checkout_request_id))
+    );
 
-        if (terminalFailure) {
-          await pool.request()
-            .input("crid", row.checkout_request_id)
-            .input("rc",  code)
-            .input("rd",  status.ResultDesc || "reconcile: terminal failure")
-            .query(`
-              UPDATE mpesa_pending
-              SET status = 'failed', result_code = @rc, result_desc = @rd,
-                  updated_at = SYSUTCDATETIME()
-              WHERE checkout_request_id = @crid
-            `);
-          console.log(`[reconcile] marked failed ${row.checkout_request_id}: ${status.ResultDesc}`);
-        }
-        continue;
-      }
-
-      /* ---- Paid! Run the same finalization as the live callback ---- */
-      const receipt = status.MpesaReceiptNumber || `RECON-${Date.now()}`;
-
-      if (row.purpose === "BILL") {
-        const plan = JSON.parse(row.signup_payload || "{}");
-        await finalizeBillPayment(pool, plan, receipt, row.phone);
-      } else if (row.purpose && row.purpose.startsWith("INVOICE:")) {
-        const invoiceId = parseInt(row.purpose.split(":")[1], 10);
-        await finalizeInvoicePayment(pool, invoiceId, receipt, row.phone);
-      } else {
-        const includeAHEWA = row.purpose === "AHE_REG+AHEWA_REG";
-        const payload = JSON.parse(row.signup_payload || "{}");
-        const result  = await finalizeSignupFromPayload(pool, payload, receipt, row.phone, includeAHEWA);
-        await pool.request()
-          .input("crid", row.checkout_request_id)
-          .input("rid",  result.residentId)
-          .query(`UPDATE mpesa_pending SET resident_id = @rid WHERE checkout_request_id = @crid`);
-      }
-
-      await pool.request()
-        .input("crid", row.checkout_request_id)
-        .input("rec",  receipt)
-        .query(`
-          UPDATE mpesa_pending
-          SET status = 'paid', mpesa_receipt = @rec, result_code = 0,
-              result_desc = 'reconciled', updated_at = SYSUTCDATETIME()
-          WHERE checkout_request_id = @crid
-        `);
-      console.log(`[reconcile] ✅ recovered ${row.checkout_request_id} via STK ${receipt}`);
-    } catch (err) {
-      console.error(`[reconcile] error on ${row.checkout_request_id}:`, err.message);
+    for (const id of checkoutNextAttemptAt.keys()) {
+      if (!activeIds.has(id)) checkoutNextAttemptAt.delete(id);
     }
+
+    if (now < globalNextQueryAt) {
+      console.log(
+        `[reconcile] Daraja query cooldown active; ` +
+          `${candidates.length} pending row(s) left for a later run`
+      );
+      return;
+    }
+
+    const row = candidates.find((candidate) => {
+      const id = checkoutKey(candidate.checkout_request_id);
+      return (checkoutNextAttemptAt.get(id) || 0) <= now;
+    });
+
+    if (!row) {
+      console.log(
+        `[reconcile] ${candidates.length} stale pending row(s); ` +
+          "all are waiting for their retry interval"
+      );
+      return;
+    }
+
+    const checkoutId = checkoutKey(row.checkout_request_id);
+
+    // Set the retry time before making the request. This prevents a rapid
+    // scheduler restart or a failed request from causing immediate retries.
+    checkoutNextAttemptAt.set(
+      checkoutId,
+      now + RETRY_CHECKOUT_AFTER_MS
+    );
+
+    console.log(
+      `[reconcile] checking one stale checkout: ${checkoutId}; ` +
+        `${candidates.length} stale pending row(s) total`
+    );
+
+    let queryResult;
+    try {
+      queryResult = await mpesa.stkQuery(checkoutId);
+    } catch (error) {
+      if (isRateLimitError(error)) {
+        globalNextQueryAt = Date.now() + RATE_LIMIT_BACKOFF_MS;
+        checkoutNextAttemptAt.set(
+          checkoutId,
+          globalNextQueryAt
+        );
+
+        console.warn(
+          `[reconcile] Daraja rate limit for ${checkoutId}; ` +
+            "pausing queries for 10 minutes:",
+          logDarajaFailure(error)
+        );
+        return;
+      }
+
+      console.warn(
+        `[reconcile] query failed for ${checkoutId}; ` +
+          "will retry after the cooldown:",
+        logDarajaFailure(error)
+      );
+      return;
+    }
+
+    const resultCode =
+      queryResult &&
+      queryResult.ResultCode !== undefined &&
+      queryResult.ResultCode !== null
+        ? String(queryResult.ResultCode)
+        : "";
+
+    if (!resultCode) {
+      console.log(
+        `[reconcile] Daraja has no final result for ${checkoutId}; ` +
+          "leaving it pending"
+      );
+      return;
+    }
+
+    if (resultCode === "0") {
+      try {
+        await finalizeSuccessfulPayment(pool, row, queryResult);
+      } catch (error) {
+        console.error(
+          `[reconcile] could not finalize successful checkout ${checkoutId}:`,
+          error.message
+        );
+      }
+      return;
+    }
+
+    if (TERMINAL_FAILURE_CODES.has(resultCode)) {
+      await markFailed(
+        pool,
+        checkoutId,
+        resultCode,
+        queryResult.ResultDesc || "Daraja reported a terminal failure"
+      );
+
+      console.log(
+        `[reconcile] marked ${checkoutId} failed: ` +
+          `${resultCode} ${queryResult.ResultDesc || ""}`.trim()
+      );
+      return;
+    }
+
+    // Unknown/non-terminal codes may mean the transaction is still being
+    // processed. Do not mark the resident's payment failed based on these.
+    console.log(
+      `[reconcile] result for ${checkoutId} is not a known terminal result: ` +
+        `${resultCode} ${queryResult.ResultDesc || ""}; leaving pending`
+    );
+  } catch (error) {
+    console.error("[reconcile] run failed:", error.message);
+  } finally {
+    reconcileInProgress = false;
   }
 }
 
-/* ------------------------------------------------------------
-   Scheduler — runs every N ms
-   ------------------------------------------------------------ */
-let timer = null;
 function startReconciler(intervalMs = 60 * 1000) {
   if (timer) return;
-  console.log(`[reconcile] starting — every ${intervalMs/1000}s, stale threshold ${STALE_AFTER_MS/1000}s`);
-  // Run once immediately so we don't wait a full interval
-  reconcilePending().catch((e) => console.error("[reconcile] fatal:", e.message));
+
+  console.log(
+    `[reconcile] starting — every ${Math.round(intervalMs / 1000)}s, ` +
+      `stale threshold ${Math.round(STALE_AFTER_MS / 1000)}s, ` +
+      `one Daraja query maximum per run`
+  );
+
+  reconcilePending().catch((error) => {
+    console.error("[reconcile] initial run failed:", error.message);
+  });
+
   timer = setInterval(() => {
-    reconcilePending().catch((e) => console.error("[reconcile] fatal:", e.message));
+    reconcilePending().catch((error) => {
+      console.error("[reconcile] scheduled run failed:", error.message);
+    });
   }, intervalMs);
 }
 
-module.exports = { startReconciler, reconcilePending };
+module.exports = {
+  startReconciler,
+  reconcilePending,
+};

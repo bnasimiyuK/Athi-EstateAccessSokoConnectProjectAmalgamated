@@ -1,286 +1,426 @@
 /* ============================================================
-   billing.js — resident view: invoices + payments + self-report
-   Adds a "Pay via M-Pesa" button on each unpaid SERVICE / AHEWA_EVENT
-   invoice. AHE_REG and AHEWA_REG are hidden (one-off, at signup).
-   Tiles are driven by /residents/outstanding (single source of truth).
+   billing.js — resident invoices, payments, self-report, and M-Pesa.
+
+   Phone number behavior:
+   - Leave the optional phone field blank to use the registered number.
+   - Enter another Kenyan mobile number to receive the STK prompt there.
+   - The backend must also be updated as shown below.
    ============================================================ */
 
-function escapeHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+"use strict";
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function billingToast(message) {
+  if (typeof window.toast === "function") {
+    window.toast(message);
+    return;
+  }
+  window.alert(message);
 }
 
 function invBadge(status) {
-  const map = {
-    paid:    `<span class="badge badge--verified">Paid</span>`,
-    unpaid:  `<span class="badge badge--unpaid">Unpaid</span>`,
-    partial: `<span class="badge badge--partial">Partial</span>`,
-    overdue: `<span class="badge badge--overdue">Overdue</span>`,
+  const badges = {
+    paid: '<span class="badge badge--verified">Paid</span>',
+    unpaid: '<span class="badge badge--unpaid">Unpaid</span>',
+    partial: '<span class="badge badge--partial">Partial</span>',
+    overdue: '<span class="badge badge--overdue">Overdue</span>',
   };
-  return map[status] || escapeHtml(status);
+
+  return badges[String(status || "").toLowerCase()] ||
+    escapeHtml(status || "Unknown");
 }
 
 function payBadge(status) {
-  const map = {
-    pending:  `<span class="badge badge--unpaid">Pending verification</span>`,
-    verified: `<span class="badge badge--verified">Verified</span>`,
-    rejected: `<span class="badge badge--overdue">Rejected</span>`,
+  const badges = {
+    pending: '<span class="badge badge--unpaid">Pending verification</span>',
+    verified: '<span class="badge badge--verified">Verified</span>',
+    rejected: '<span class="badge badge--overdue">Rejected</span>',
   };
-  return map[status] || escapeHtml(status);
+
+  return badges[String(status || "").toLowerCase()] ||
+    escapeHtml(status || "Unknown");
 }
 
-function typeLabel(t) {
-  return {
-    SERVICE:     "Monthly service",
-    AHEWA_EVENT: "AHEWA event",
-    AHE_REG:     "AHE registration",
-    AHEWA_REG:   "AHEWA registration",
-  }[t] || t || "—";
+function typeLabel(type) {
+  return (
+    {
+      SERVICE: "Monthly service",
+      AHEWA_EVENT: "AHEWA event",
+      AHE_REG: "AHE registration",
+      AHEWA_REG: "AHEWA registration",
+    }[String(type || "").toUpperCase()] ||
+    type ||
+    "—"
+  );
+}
+
+function formatMoney(value) {
+  const amount = Number(value);
+  return (Number.isFinite(amount) ? amount : 0).toLocaleString("en-KE");
 }
 
 async function loadSettings() {
   try {
-    const s = await Api.getBillingSettings();
-    document.getElementById("pb-business").textContent = s.paybillNumber;
-    document.getElementById("pb-amount").textContent   = "KSh " + Number(s.monthlyFee).toLocaleString();
-    document.getElementById("pb-name").textContent     = "VICTOR/DOUGLAS/ISAAC";
-  } catch (err) {
-    console.error("[billing] settings failed:", err);
+    const settings = await Api.getBillingSettings();
+    const business = document.getElementById("pb-business");
+    const amount = document.getElementById("pb-amount");
+    const name = document.getElementById("pb-name");
+
+    if (business) business.textContent = settings.paybillNumber || "—";
+    if (amount) {
+      amount.textContent =
+        "KSh " + formatMoney(settings.monthlyFee);
+    }
+    if (name) {
+      name.textContent =
+        settings.paybillAccountName || "Estate paybill account";
+    }
+  } catch (error) {
+    console.error("[billing] Could not load billing settings:", error);
   }
 }
 
 async function loadMe() {
   try {
-    const me = await Api.me();
-    document.getElementById("my-house").textContent = me.houseNumber || "Not assigned";
-    document.getElementById("pb-account").textContent = me.houseNumber || "(assigned by admin)";
-  } catch (err) {
-    console.error("[billing] me failed:", err);
+    const response = await Api.me();
+    const me = response && response.user ? response.user : response;
+
+    const house = document.getElementById("my-house");
+    const account = document.getElementById("pb-account");
+
+    if (house) house.textContent = me.houseNumber || "Not assigned";
+    if (account) {
+      account.textContent = me.houseNumber || "(assigned by admin)";
+    }
+
+    const phoneInput = document.getElementById("pay-phone");
+    if (phoneInput && me.phone) {
+      // Show the registered number as a helpful example, but keep the
+      // optional field blank so the backend default is used unless changed.
+      phoneInput.placeholder =
+        "Blank uses registered number (" + me.phone + ")";
+    }
+  } catch (error) {
+    console.error("[billing] Could not load resident details:", error);
   }
 }
 
-/* ------------------------------------------------------------
-   Outstanding banner + tiles — single source of truth
-   ------------------------------------------------------------ */
+/* Outstanding banner and tiles. */
 async function loadOutstandingBanner() {
   try {
-    const s  = await Api.getMyOutstanding();
-    const el = document.getElementById("billing-summary");
+    const state = await Api.getMyOutstanding();
+    const summary = document.getElementById("billing-summary");
+    const payable = Array.isArray(state.payable) ? state.payable : [];
 
-    /* ---- 1. Summary banner ---- */
-    if (el) {
-      if (!s.payable.length) {
-        el.innerHTML = `You're fully paid up. Thank you. ✅`;
-        el.style.color = "var(--teal)";
+    if (summary) {
+      if (!payable.length) {
+        summary.textContent = "You're fully paid up. Thank you.";
+        summary.style.color = "var(--teal)";
       } else {
-        const parts = s.payable.map((p) => `${p.label} (KSh ${p.amount.toLocaleString()})`);
-        el.innerHTML = `You have <b>${s.payable.length}</b> outstanding item${s.payable.length > 1 ? "s" : ""}: ` +
-                       parts.join(" · ");
-        el.style.color = s.overdueOutstanding > 0 ? "var(--clay)" : "var(--ink-70)";
+        const description = payable
+          .map(function (item) {
+            return (
+              item.label +
+              " (KSh " +
+              formatMoney(item.amount) +
+              ")"
+            );
+          })
+          .join(" · ");
+
+        summary.textContent =
+          "You have " +
+          payable.length +
+          " outstanding item" +
+          (payable.length === 1 ? ": " : "s: ") +
+          description;
+
+        summary.style.color =
+          Number(state.overdueOutstanding || 0) > 0
+            ? "var(--clay)"
+            : "var(--ink-70)";
       }
     }
 
-    /* ---- 2. House number tile ---- */
-    const houseEl = document.getElementById("my-house");
-    if (houseEl) houseEl.textContent = s.houseNumber || "Not assigned";
-
-    /* ---- 3. Billing status + Outstanding tiles ---- */
-       /* ---- 3. Billing status + Outstanding tiles ---- */
-    const total   = Number(s.totalOutstanding   || 0);
-    const overdue = Number(s.overdueOutstanding || 0);
-
-    const statusEl   = document.getElementById("my-status");
-    const statusTile = document.getElementById("my-status-tile");
-    const balanceEl  = document.getElementById("my-balance");
-    const balanceTile = balanceEl ? balanceEl.closest(".stat-tile") : null;
-
-    if (statusEl && statusTile) {
-      statusTile.className = "stat-tile " + (
-        overdue > 0 ? "stat-tile--danger" :
-        total   > 0 ? "stat-tile--warn"   :
-                      "stat-tile--ok"
-      );
-      statusEl.textContent =
-        overdue > 0 ? "Overdue"     :
-        total   > 0 ? "Outstanding" :
-                      "Paid up";
+    const house = document.getElementById("my-house");
+    if (house) {
+      house.textContent = state.houseNumber || "Not assigned";
     }
-    if (balanceEl) balanceEl.textContent = total.toLocaleString();
 
-    /* ---- Make the two tiles clickable when there's something to pay ---- */
-    const payTile = (tile, label) => {
+    const total = Number(state.totalOutstanding || 0);
+    const overdue = Number(state.overdueOutstanding || 0);
+    const status = document.getElementById("my-status");
+    const statusTile = document.getElementById("my-status-tile");
+    const balance = document.getElementById("my-balance");
+    const balanceTile = balance
+      ? balance.closest(".stat-tile")
+      : null;
+
+    if (status && statusTile) {
+      statusTile.className =
+        "stat-tile " +
+        (overdue > 0
+          ? "stat-tile--danger"
+          : total > 0
+            ? "stat-tile--warn"
+            : "stat-tile--ok");
+
+      status.textContent =
+        overdue > 0
+          ? "Overdue"
+          : total > 0
+            ? "Outstanding"
+            : "Paid up";
+    }
+
+    if (balance) balance.textContent = formatMoney(total);
+
+    [statusTile, balanceTile].forEach(function (tile) {
       if (!tile) return;
 
-      // Remove any previous state
-      tile.style.cursor = "";
-      tile.onclick = null;
-      const oldHint = tile.querySelector(".stat-tile_pay-hint");
-      if (oldHint) oldHint.remove();
-
-      if (total <= 0) return;                 // fully paid → not clickable
-
-      tile.style.cursor = "pointer";
-      tile.title = "Click to pay via M-Pesa";
-
-      // Add a small visual hint under the label
-      const hint = document.createElement("div");
-      hint.className = "stat-tile_pay-hint";
-      hint.style.cssText = "font-size:0.72rem;color:var(--ink-70);margin-top:4px;";
-      hint.textContent = "💳 Click to pay";
-      tile.appendChild(hint);
-
-      // Hover effect
-      tile.addEventListener("mouseenter", () => {
-        tile.style.transform = "translateY(-2px)";
-        tile.style.boxShadow = "0 6px 16px rgba(0,0,0,0.08)";
-      });
-      tile.addEventListener("mouseleave", () => {
-        tile.style.transform = "";
-        tile.style.boxShadow = "";
-      });
-
-      // Click → open the pay modal
-      tile.onclick = () => {
-        if (typeof openPayModal === "function") openPayModal();
-      };
-    };
-
-    payTile(statusTile,  "Billing status");
-    payTile(balanceTile, "Outstanding");
-  } catch (err) {
-    console.warn("[billing] outstanding banner failed:", err);
+      tile.style.cursor = total > 0 ? "pointer" : "";
+      tile.title = total > 0 ? "Open M-Pesa payment options" : "";
+      tile.onclick =
+        total > 0
+          ? function () {
+              openPayModal();
+            }
+          : null;
+    });
+  } catch (error) {
+    console.warn("[billing] Could not load outstanding balance:", error);
   }
 }
 
-async function pollStkStatus(checkoutRequestId, maxMs = 90_000) {
-  const deadline = Date.now() + maxMs;
+async function pollStkStatus(checkoutRequestId, maxMs) {
+  const timeoutMs = maxMs || 90000;
+  const deadline = Date.now() + timeoutMs;
+
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 3000));
+    await new Promise(function (resolve) {
+      window.setTimeout(resolve, 3000);
+    });
+
     try {
-      const q = await Api.stkQuery(checkoutRequestId);
-      if (q.status === "paid" || q.status === "failed") return q;
-    } catch (e) {
-      console.warn("[billing] stk poll failed:", e.message);
+      const result = await Api.stkQuery(checkoutRequestId);
+      if (result.status === "paid" || result.status === "failed") {
+        return result;
+      }
+    } catch (error) {
+      console.warn("[billing] M-Pesa status check failed:", error.message);
     }
   }
+
   return { status: "timeout" };
 }
 
-async function payInvoice(invoiceId, amount, btn) {
-  const originalLabel = btn.innerHTML;
-  btn.disabled = true;
-  btn.textContent = "Sending…";
+/*
+ * Ask for an optional alternate number.
+ * Returning an empty string means: use the registered number.
+ */
+function askForPaymentPhone() {
+  const phone = window.prompt(
+    "M-Pesa number to receive the payment prompt.\n" +
+      "Leave blank to use your registered number:",
+    ""
+  );
+
+  if (phone === null) return null;
+  return phone.trim();
+}
+
+async function payInvoice(invoiceId, amount, button) {
+  const originalLabel = button.innerHTML;
+  const phone = askForPaymentPhone();
+
+  if (phone === null) return;
+
+  button.disabled = true;
+  button.textContent = "Sending prompt…";
 
   try {
-    const r = await Api.payInvoice({ invoiceId });
+    const payload = { invoiceId: invoiceId };
+    if (phone) payload.phone = phone;
 
-    if (!r || !r.ok) {
-      toast((r && r.error) || "Could not send STK push.");
-      btn.disabled = false;
-      btn.innerHTML = originalLabel;
-      return;
+    const response = await Api.payInvoice(payload);
+
+    if (!response || !response.ok) {
+      throw new Error(
+        (response && response.error) || "Could not send M-Pesa prompt."
+      );
     }
 
-    btn.textContent = "Enter PIN on phone…";
-    toast(`📱 STK sent for KSh ${Number(amount).toLocaleString()}. Enter your M-Pesa PIN.`);
+    button.textContent = "Waiting for PIN…";
+    billingToast(
+      "STK prompt sent for KSh " +
+        formatMoney(amount) +
+        ". Enter your M-Pesa PIN on the phone receiving the prompt."
+    );
 
-    const result = await pollStkStatus(r.checkoutRequestId);
+    const result = await pollStkStatus(response.checkoutRequestId);
 
     if (result.status === "paid") {
-      toast("✅ Payment received! Refreshing invoices…");
-      await Promise.all([loadInvoices(), loadPayments(), loadOutstandingBanner()]);
-      return;
-    }
-
-    if (result.status === "failed") {
-      toast("❌ Payment failed or cancelled. Try again.");
+      billingToast("Payment received. Refreshing your billing details.");
+      await Promise.all([
+        loadInvoices(),
+        loadPayments(),
+        loadOutstandingBanner(),
+      ]);
+    } else if (result.status === "failed") {
+      billingToast(
+        "Safaricom reported this payment attempt as failed. Check your M-Pesa message before trying again."
+      );
     } else {
-      toast("⌛ Still waiting. Check your phone — you can retry in a moment.");
+      billingToast(
+        "Still waiting for confirmation. Check the phone that received the prompt, then refresh or check again."
+      );
     }
-  } catch (err) {
-    console.error("[billing] payInvoice error:", err);
-    toast(err.message || "Could not pay invoice.");
+  } catch (error) {
+    console.error("[billing] Invoice payment failed:", error);
+    billingToast(error.message || "Could not pay this invoice.");
   } finally {
-    btn.disabled = false;
-    btn.innerHTML = originalLabel;
+    button.disabled = false;
+    button.innerHTML = originalLabel;
   }
 }
 
 async function openPayModal() {
-  const modal  = document.getElementById("pay-modal");
-  const list   = document.getElementById("pay-items-list");
+  const modal = document.getElementById("pay-modal");
+  const list = document.getElementById("pay-items-list");
   const submit = document.getElementById("pay-submit");
+  const status = document.getElementById("pay-status");
+  const totalLabel = document.getElementById("pay-total");
+
+  if (!modal || !list || !submit || !status || !totalLabel) return;
+
   modal.style.display = "flex";
-  list.innerHTML = `<div class="empty-state">Loading…</div>`;
-  document.getElementById("pay-status").hidden = true;
-  submit.disabled = false;
+  list.innerHTML = '<div class="empty-state">Loading…</div>';
+  status.hidden = true;
+  submit.disabled = true;
+  totalLabel.textContent = "KSh 0";
 
   try {
-    const [state, meRes] = await Promise.all([
+    const results = await Promise.all([
       Api.getMyOutstanding(),
       Api.me(),
     ]);
-    const me = meRes && meRes.user ? meRes.user : meRes;
 
-    const items = state.payable.map((p) => ({
-      id:        p.type,
-      label:     p.label,
-      amount:    p.amount,
-      invoiceId: p.invoiceId,
-    }));
+    const state = results[0] || {};
+    const response = results[1] || {};
+    const me = response.user || response;
+    const items = (Array.isArray(state.payable) ? state.payable : [])
+      .map(function (item) {
+        return {
+          id: String(item.type || ""),
+          label: String(item.label || item.type || "Payment"),
+          amount: Number(item.amount || 0),
+          invoiceId: item.invoiceId || "",
+        };
+      })
+      .filter(function (item) {
+        return item.amount > 0;
+      });
 
     if (!items.length) {
-      list.innerHTML = `
-        <div class="empty-state" style="padding:20px;text-align:center;">
-          <div style="font-size:2rem;">🎉</div>
-          <p style="margin:8px 0 0 0;color:var(--ink-70);">
-            You have nothing to pay right now.
-          </p>
-        </div>`;
-      submit.disabled = true;
-      document.getElementById("pay-total").textContent = "KSh 0";
+      list.innerHTML =
+        '<div class="empty-state" style="padding:20px;text-align:center;">' +
+        "<strong>Nothing to pay right now.</strong>" +
+        '<p style="margin:8px 0 0;color:var(--ink-70);">' +
+        "Your outstanding items will appear here." +
+        "</p></div>";
       return;
     }
 
-    list.innerHTML = items.map((it) => `
-      <label style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;cursor:pointer;">
-        <input type="checkbox" data-item="${it.id}" data-amount="${it.amount}" data-invoice="${it.invoiceId || ''}" checked />
-        <span style="flex:1;">${it.label}</span>
-        <b>KSh ${it.amount.toLocaleString()}</b>
-      </label>
-    `).join("");
+    list.innerHTML = items
+      .map(function (item, index) {
+        return (
+          '<label style="display:flex;align-items:center;gap:10px;' +
+          "padding:11px 12px;border:1px solid var(--line);" +
+          'border-radius:8px;cursor:pointer;background:var(--paper);">' +
+          '<input type="checkbox" data-item="' +
+          escapeHtml(item.id) +
+          '" data-amount="' +
+          item.amount +
+          '" data-invoice="' +
+          escapeHtml(item.invoiceId) +
+          '"' +
+          (index === 0 || items.length > 1 ? " checked" : "") +
+          " />" +
+          '<span style="flex:1;">' +
+          escapeHtml(item.label) +
+          "</span>" +
+          "<strong>KSh " +
+          formatMoney(item.amount) +
+          "</strong></label>"
+        );
+      })
+      .join("");
 
-    const recompute = () => {
-      const total = [...list.querySelectorAll("input[type=checkbox]:checked")]
-        .reduce((s, cb) => s + Number(cb.dataset.amount), 0);
-      document.getElementById("pay-total").textContent = "KSh " + total.toLocaleString();
+    const recomputeTotal = function () {
+      const checked = Array.from(
+        list.querySelectorAll('input[type="checkbox"]:checked')
+      );
+
+      const total = checked.reduce(function (sum, checkbox) {
+        return sum + Number(checkbox.dataset.amount || 0);
+      }, 0);
+
+      totalLabel.textContent = "KSh " + formatMoney(total);
       submit.disabled = total <= 0;
     };
-    list.querySelectorAll("input[type=checkbox]").forEach((cb) =>
-      cb.addEventListener("change", recompute));
-    recompute();
 
-    document.getElementById("pay-phone").value = me.phone || "";
-  } catch (err) {
-    list.innerHTML = `<div class="empty-state" style="color:var(--clay)">Could not load: ${escapeHtml(err.message)}</div>`;
+    list
+      .querySelectorAll('input[type="checkbox"]')
+      .forEach(function (checkbox) {
+        checkbox.addEventListener("change", recomputeTotal);
+      });
+
+    recomputeTotal();
+
+    const phoneInput = document.getElementById("pay-phone");
+    if (phoneInput && me.phone) {
+      phoneInput.placeholder =
+        "Blank uses registered number (" + me.phone + ")";
+    }
+  } catch (error) {
+    console.error("[billing] Could not prepare payment:", error);
+    list.innerHTML =
+      '<div class="empty-state" style="color:var(--clay);">' +
+      "Could not load payment options: " +
+      escapeHtml(error.message) +
+      "</div>";
   }
 }
 
 async function loadInvoices() {
   const wrap = document.getElementById("my-invoices");
-  wrap.innerHTML = `<div class="empty-state">Loading invoices…</div>`;
+  if (!wrap) return;
 
-  let invs;
+  wrap.innerHTML = '<div class="empty-state">Loading invoices…</div>';
+
+  let invoices;
   try {
-    invs = await Api.getMyInvoices();
-  } catch (err) {
-    wrap.innerHTML = `<div class="empty-state" style="color:var(--clay)">Could not load: ${escapeHtml(err.message)}</div>`;
+    invoices = await Api.getMyInvoices();
+  } catch (error) {
+    wrap.innerHTML =
+      '<div class="empty-state" style="color:var(--clay);">' +
+      "Could not load invoices: " +
+      escapeHtml(error.message) +
+      "</div>";
     return;
   }
 
-  if (!invs.length) {
-    wrap.innerHTML = `<div class="empty-state">No invoices yet. Admin will generate them.</div>`;
+  if (!Array.isArray(invoices) || !invoices.length) {
+    wrap.innerHTML =
+      '<div class="empty-state">No invoices yet. Admin will generate them.</div>';
     return;
   }
 
@@ -295,61 +435,77 @@ async function loadInvoices() {
           <th>Balance</th>
           <th>Due date</th>
           <th>Status</th>
-          <th></th>
+          <th>Action</th>
         </tr>
       </thead>
       <tbody>
-        ${invs.map((i) => {
-          const remaining = Number(i.balance);
-          const payable   = remaining > 0 && i.status !== "paid";
-          return `
-            <tr>
-              <td>${escapeHtml(typeLabel(i.type || "SERVICE"))}</td>
-              <td><b>${escapeHtml(i.billingMonth)}</b></td>
-              <td>KSh ${Number(i.amountDue).toLocaleString()}</td>
-              <td>KSh ${Number(i.amountPaid).toLocaleString()}</td>
-              <td>KSh ${remaining.toLocaleString()}</td>
-              <td>${escapeHtml(String(i.dueDate).slice(0, 10))}</td>
-              <td>${invBadge(i.status)}</td>
-              <td>
-                ${payable
-                  ? `<button class="btn btn--accent btn-pay-invoice"
-                             data-id="${i.id}"
-                             data-amount="${remaining}">
-                       📱 Pay KSh ${remaining.toLocaleString()}
-                     </button>`
-                  : ""}
-              </td>
-            </tr>
-          `;
-        }).join("")}
+        ${invoices
+          .map(function (invoice) {
+            const remaining = Number(invoice.balance || 0);
+            const payable =
+              remaining > 0 && String(invoice.status).toLowerCase() !== "paid";
+
+            return `
+              <tr>
+                <td>${escapeHtml(typeLabel(invoice.type || "SERVICE"))}</td>
+                <td><strong>${escapeHtml(invoice.billingMonth || "—")}</strong></td>
+                <td>KSh ${formatMoney(invoice.amountDue)}</td>
+                <td>KSh ${formatMoney(invoice.amountPaid)}</td>
+                <td>KSh ${formatMoney(remaining)}</td>
+                <td>${escapeHtml(String(invoice.dueDate || "—").slice(0, 10))}</td>
+                <td>${invBadge(invoice.status)}</td>
+                <td>
+                  ${
+                    payable
+                      ? `<button class="btn btn--accent btn-pay-invoice"
+                                 type="button"
+                                 data-id="${escapeHtml(invoice.id)}"
+                                 data-amount="${remaining}">
+                           Pay KSh ${formatMoney(remaining)}
+                         </button>`
+                      : "—"
+                  }
+                </td>
+              </tr>
+            `;
+          })
+          .join("")}
       </tbody>
     </table>
   `;
 
-  wrap.querySelectorAll(".btn-pay-invoice").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id     = Number(btn.getAttribute("data-id"));
-      const amount = Number(btn.getAttribute("data-amount"));
-      payInvoice(id, amount, btn);
+  wrap.querySelectorAll(".btn-pay-invoice").forEach(function (button) {
+    button.addEventListener("click", function () {
+      payInvoice(
+        Number(button.dataset.id),
+        Number(button.dataset.amount),
+        button
+      );
     });
   });
 }
 
 async function loadPayments() {
   const wrap = document.getElementById("my-payments");
-  wrap.innerHTML = `<div class="empty-state">Loading payments…</div>`;
+  if (!wrap) return;
 
-  let pays;
+  wrap.innerHTML = '<div class="empty-state">Loading payments…</div>';
+
+  let payments;
   try {
-    pays = await Api.getMyPayments();
-  } catch (err) {
-    wrap.innerHTML = `<div class="empty-state" style="color:var(--clay)">Could not load: ${escapeHtml(err.message)}</div>`;
+    payments = await Api.getMyPayments();
+  } catch (error) {
+    wrap.innerHTML =
+      '<div class="empty-state" style="color:var(--clay);">' +
+      "Could not load payments: " +
+      escapeHtml(error.message) +
+      "</div>";
     return;
   }
 
-  if (!pays.length) {
-    wrap.innerHTML = `<div class="empty-state">No payments recorded yet.</div>`;
+  if (!Array.isArray(payments) || !payments.length) {
+    wrap.innerHTML =
+      '<div class="empty-state">No payments recorded yet.</div>';
     return;
   }
 
@@ -366,114 +522,186 @@ async function loadPayments() {
         </tr>
       </thead>
       <tbody>
-        ${pays.map((p) => `
-          <tr>
-            <td>${escapeHtml(String(p.paymentDate).slice(0, 10))}</td>
-            <td>${escapeHtml(typeLabel(p.type))}</td>
-            <td>KSh ${Number(p.amount).toLocaleString()}</td>
-            <td>${escapeHtml(p.mpesaReceipt || "—")}</td>
-            <td>${escapeHtml(p.invoiceMonth || "—")}</td>
-            <td>${payBadge(p.status)}</td>
-          </tr>
-        `).join("")}
+        ${payments
+          .map(function (payment) {
+            return `
+              <tr>
+                <td>${escapeHtml(String(payment.paymentDate || "—").slice(0, 10))}</td>
+                <td>${escapeHtml(typeLabel(payment.type))}</td>
+                <td>KSh ${formatMoney(payment.amount)}</td>
+                <td>${escapeHtml(payment.mpesaReceipt || "—")}</td>
+                <td>${escapeHtml(payment.invoiceMonth || "—")}</td>
+                <td>${payBadge(payment.status)}</td>
+              </tr>
+            `;
+          })
+          .join("")}
       </tbody>
     </table>
   `;
 }
 
-document.addEventListener("DOMContentLoaded", async () => {
-  if (typeof requireAuth === "function" && !requireAuth()) return;
+function closeModal(id) {
+  const modal = document.getElementById(id);
+  if (modal) modal.style.display = "none";
+}
+
+document.addEventListener("DOMContentLoaded", async function () {
+  if (typeof window.requireAuth === "function" && !window.requireAuth()) {
+    return;
+  }
 
   await Promise.all([loadSettings(), loadMe()]);
   await loadOutstandingBanner();
   await Promise.all([loadInvoices(), loadPayments()]);
 
-  const modal = document.getElementById("report-modal");
-
-  document.getElementById("btn-report-payment").addEventListener("click", () => {
-    modal.style.display = "flex";
-    document.getElementById("rp-date").value = new Date().toISOString().slice(0, 10);
-  });
-
-  /* Pay via M-Pesa modal */
+  const reportModal = document.getElementById("report-modal");
   const payModal = document.getElementById("pay-modal");
-  document.getElementById("btn-pay-now").addEventListener("click", openPayModal);
 
-  document.getElementById("pay-cancel").addEventListener("click", () => {
-    payModal.style.display = "none";
-  });
+  const reportButton = document.getElementById("btn-report-payment");
+  if (reportButton) {
+    reportButton.addEventListener("click", function () {
+      if (reportModal) reportModal.style.display = "flex";
+      const dateInput = document.getElementById("rp-date");
+      if (dateInput) {
+        dateInput.value = new Date().toISOString().slice(0, 10);
+      }
+    });
+  }
 
-  document.getElementById("pay-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const statusEl = document.getElementById("pay-status");
-    const btn      = document.getElementById("pay-submit");
+  const payButton = document.getElementById("btn-pay-now");
+  if (payButton) {
+    payButton.addEventListener("click", openPayModal);
+  }
 
-    const checked = [...document.querySelectorAll("#pay-items-list input[type=checkbox]:checked")];
-    if (!checked.length) { toast("Select at least one item."); return; }
+  const payCancel = document.getElementById("pay-cancel");
+  if (payCancel) {
+    payCancel.addEventListener("click", function () {
+      closeModal("pay-modal");
+    });
+  }
 
-    const items         = checked.map((cb) => cb.dataset.item);
-    const eventCheckbox = checked.find((cb) => cb.dataset.item === "AHEWA_EVENT");
-    const invoiceId     = eventCheckbox ? Number(eventCheckbox.dataset.invoice) : undefined;
+  const payForm = document.getElementById("pay-form");
+  if (payForm) {
+    payForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
 
-    btn.disabled = true;
-    statusEl.hidden = false;
-    statusEl.textContent = "Sending STK push…";
+      const statusElement = document.getElementById("pay-status");
+      const submit = document.getElementById("pay-submit");
+      const checked = Array.from(
+        document.querySelectorAll(
+          '#pay-items-list input[type="checkbox"]:checked'
+        )
+      );
 
-    try {
-      const r = await Api.payFor({ items, invoiceId });
-      if (!r || !r.ok) {
-        statusEl.textContent = "❌ " + ((r && r.error) || "Could not send STK.");
-        btn.disabled = false;
+      if (!checked.length) {
+        billingToast("Select at least one item to pay.");
         return;
       }
 
-      statusEl.textContent = "📱 Enter your PIN on your phone… (waiting up to 90s)";
-      const result = await pollStkStatus(r.checkoutRequestId);
-
-      if (result.status === "paid") {
-        statusEl.textContent = "✅ Payment received!";
-        payModal.style.display = "none";
-        await Promise.all([loadInvoices(), loadPayments(), loadOutstandingBanner()]);
-        await loadSettings();
-        return;
-      }
-      if (result.status === "failed") {
-        statusEl.textContent = "❌ Payment failed or cancelled.";
-      } else {
-        statusEl.textContent = "⌛ Still waiting. Check your phone.";
-      }
-    } catch (err) {
-      statusEl.textContent = "❌ " + (err.message || "Failed.");
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  document.getElementById("rp-cancel").addEventListener("click", () => {
-    modal.style.display = "none";
-    document.getElementById("report-form").reset();
-  });
-
-  document.getElementById("report-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const btn = document.getElementById("rp-submit");
-    btn.disabled = true; btn.textContent = "Submitting…";
-
-    try {
-      await Api.selfReportPayment({
-        amount:       Number(document.getElementById("rp-amount").value),
-        mpesaReceipt: document.getElementById("rp-receipt").value.trim(),
-        mpesaPhone:   document.getElementById("rp-phone").value.trim() || null,
-        paymentDate:  document.getElementById("rp-date").value || null,
+      const items = checked.map(function (checkbox) {
+        return checkbox.dataset.item;
       });
-      toast("✅ Submitted. Admin will verify shortly.");
-      modal.style.display = "none";
-      document.getElementById("report-form").reset();
-      await Promise.all([loadInvoices(), loadPayments()]);
-    } catch (err) {
-      toast(err.message || "Could not submit.");
-    } finally {
-      btn.disabled = false; btn.textContent = "Submit";
-    }
-  });
+
+      const eventItem = checked.find(function (checkbox) {
+        return checkbox.dataset.item === "AHEWA_EVENT";
+      });
+
+      const phoneInput = document.getElementById("pay-phone");
+      const phone = phoneInput ? phoneInput.value.trim() : "";
+
+      const payload = { items: items };
+      if (eventItem && eventItem.dataset.invoice) {
+        payload.invoiceId = Number(eventItem.dataset.invoice);
+      }
+      if (phone) {
+        payload.phone = phone;
+      }
+
+      submit.disabled = true;
+      statusElement.hidden = false;
+      statusElement.textContent = "Sending M-Pesa prompt…";
+
+      try {
+        const response = await Api.payFor(payload);
+
+        if (!response || !response.ok) {
+          throw new Error(
+            (response && response.error) || "Could not send the prompt."
+          );
+        }
+
+        statusElement.textContent =
+          "Prompt sent. Enter your PIN on the phone receiving the prompt.";
+
+        const result = await pollStkStatus(response.checkoutRequestId);
+
+        if (result.status === "paid") {
+          statusElement.textContent = "Payment received.";
+          await Promise.all([
+            loadInvoices(),
+            loadPayments(),
+            loadOutstandingBanner(),
+          ]);
+          closeModal("pay-modal");
+        } else if (result.status === "failed") {
+          statusElement.textContent =
+            "Safaricom reported this attempt as failed. Check your M-Pesa message before trying again.";
+        } else {
+          statusElement.textContent =
+            "Still waiting for confirmation. Check the phone that received the prompt.";
+        }
+      } catch (error) {
+        console.error("[billing] Pay-for request failed:", error);
+        statusElement.textContent =
+          error.message || "Could not start the payment.";
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  }
+
+  const reportCancel = document.getElementById("rp-cancel");
+  if (reportCancel) {
+    reportCancel.addEventListener("click", function () {
+      closeModal("report-modal");
+      const form = document.getElementById("report-form");
+      if (form) form.reset();
+    });
+  }
+
+  const reportForm = document.getElementById("report-form");
+  if (reportForm) {
+    reportForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
+
+      const submit = document.getElementById("rp-submit");
+      submit.disabled = true;
+      submit.textContent = "Submitting…";
+
+      try {
+        await Api.selfReportPayment({
+          amount: Number(document.getElementById("rp-amount").value),
+          mpesaReceipt: document
+            .getElementById("rp-receipt")
+            .value.trim(),
+          mpesaPhone:
+            document.getElementById("rp-phone").value.trim() || null,
+          paymentDate:
+            document.getElementById("rp-date").value || null,
+        });
+
+        billingToast("Payment reported. Admin will verify it.");
+        closeModal("report-modal");
+        reportForm.reset();
+
+        await Promise.all([loadInvoices(), loadPayments()]);
+      } catch (error) {
+        billingToast(error.message || "Could not report payment.");
+      } finally {
+        submit.disabled = false;
+        submit.textContent = "Submit";
+      }
+    });
+  }
 });
