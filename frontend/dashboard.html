@@ -8,12 +8,100 @@
   <link rel="stylesheet" href="css/styles.css" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
   <link rel="icon" href="data:,">
+
+  <style>
+    .booking-filters {
+      display: grid;
+      grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(130px, 1fr));
+      gap: 12px;
+      align-items: end;
+      margin: 20px 0 14px;
+      padding: 16px;
+      border: 1px solid var(--line, #dedbd2);
+      border-radius: 10px;
+      background: var(--paper, #fff);
+    }
+
+    .booking-filter {
+      min-width: 0;
+    }
+
+    .booking-filter label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+
+    .booking-filter input,
+    .booking-filter select {
+      box-sizing: border-box;
+      width: 100%;
+      min-height: 40px;
+      padding: 8px 10px;
+      border: 1px solid var(--line, #dedbd2);
+      border-radius: 6px;
+      background: #fff;
+      color: inherit;
+      font: inherit;
+    }
+
+    .booking-filter--dates {
+      grid-column: span 2;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .booking-filter-actions {
+      display: flex;
+      gap: 8px;
+      align-items: end;
+    }
+
+    .booking-table th,
+    .booking-table td {
+      vertical-align: middle;
+    }
+
+    .booking-empty {
+      padding: 24px;
+      text-align: center;
+    }
+
+    @media (max-width: 900px) {
+      .booking-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .booking-filter--search {
+        grid-column: 1 / -1;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .booking-filters {
+        grid-template-columns: 1fr;
+      }
+
+      .booking-filter--search,
+      .booking-filter--dates {
+        grid-column: auto;
+      }
+
+      .booking-filter--dates {
+        grid-template-columns: 1fr;
+      }
+
+      .booking-filter-actions {
+        grid-column: auto;
+      }
+    }
+  </style>
 </head>
+
 <body class="discover-body has-sidebar" data-requires="auth ahe">
 
-<!-- ============================================================
-     SIDEBAR
-     ============================================================ -->
 <aside class="side-rail" id="side-rail" aria-label="Main navigation">
   <a href="index.html" class="side-rail__brand" aria-label="Athi Soko Connect - home">
     <svg class="side-rail__mark" viewBox="0 0 44 44" aria-hidden="true">
@@ -117,11 +205,7 @@
 </button>
 <div class="side-rail__backdrop" id="side-rail-backdrop"></div>
 
-<!-- ============================================================
-     PAGE CONTENT
-     ============================================================ -->
 <div class="side-rail__content">
-
   <div class="side-rail__topbar">
     <div class="side-rail__topbar-inner">
       <div class="side-rail__topbar-left" id="topbar-left"></div>
@@ -130,26 +214,100 @@
   </div>
 
   <main class="container dx-main">
+    <div class="page-head" style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:16px;">
+      <div>
+        <h1 style="margin-bottom:8px;">My bookings</h1>
+        <p style="margin:0;">Search, filter, and sort your service bookings.</p>
+      </div>
 
-    <div class="page-head">
-      <h1>My bookings</h1>
-      <p>Track every request from sent to done. This demo simulates provider responses — use the buttons below to move a booking along.</p>
+      <a href="index.html" class="btn btn--accent" style="white-space:nowrap;">
+        <i class="fas fa-plus" aria-hidden="true"></i> Make a new booking
+      </a>
     </div>
 
-    <div id="booking-list" class="section" style="padding-top:0;"></div>
+    <section class="booking-filters" id="booking-filters" aria-label="Filter bookings">
+      <div class="booking-filter booking-filter--search">
+        <label for="booking-search">Search provider or service</label>
+        <input
+          id="booking-search"
+          type="search"
+          maxlength="100"
+          placeholder="e.g. Jackie’s Kitchen or water"
+          autocomplete="off"
+        />
+      </div>
 
+      <div class="booking-filter">
+        <label for="booking-status">Booking status</label>
+        <select id="booking-status">
+          <option value="">All statuses</option>
+          <option value="requested">Requested</option>
+          <option value="confirmed">Confirmed</option>
+          <option value="in_progress">In progress</option>
+          <option value="completed">Completed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+      </div>
+
+      <div class="booking-filter">
+        <label for="booking-payment">Payment status</label>
+        <select id="booking-payment">
+          <option value="">All payments</option>
+          <option value="unpaid">Unpaid</option>
+          <option value="pending">Pending</option>
+          <option value="paid">Paid</option>
+          <option value="failed">Failed</option>
+        </select>
+      </div>
+
+      <div class="booking-filter">
+        <label for="booking-sort">Sort by</label>
+        <select id="booking-sort">
+          <option value="job_newest">Booking date: newest first</option>
+          <option value="job_oldest">Booking date: oldest first</option>
+          <option value="created_newest">Recently added</option>
+          <option value="provider_az">Provider: A–Z</option>
+          <option value="service_az">Service: A–Z</option>
+        </select>
+      </div>
+
+      <div class="booking-filter">
+        <label for="booking-limit">Rows per page</label>
+        <select id="booking-limit">
+          <option value="10">10</option>
+          <option value="25">25</option>
+          <option value="50">50</option>
+        </select>
+      </div>
+
+      <div class="booking-filter booking-filter--dates">
+        <div>
+          <label for="booking-from">From date</label>
+          <input id="booking-from" type="date" />
+        </div>
+        <div>
+          <label for="booking-to">To date</label>
+          <input id="booking-to" type="date" />
+        </div>
+      </div>
+
+      <div class="booking-filter-actions">
+        <button id="booking-reset" class="btn btn--ghost btn--small" type="button">
+          Clear filters
+        </button>
+      </div>
+    </section>
+
+    <div id="booking-list" class="section" style="padding-top:0;"></div>
   </main>
 
   <footer class="site-footer">
     <div class="container" style="width:100%;text-align:center;">
-      Bookings and statuses shown here are stored on this device only, for demo purposes.
+      Your bookings are shown here.
     </div>
   </footer>
 </div>
 
-<!-- ============================================================
-     REVIEW MODAL
-     ============================================================ -->
 <div class="modal-backdrop" id="review-modal">
   <div class="modal">
     <h3>Rate this booking</h3>
@@ -165,10 +323,12 @@
           <option value="1">&#9733;&#9734;&#9734;&#9734;&#9734; Very poor</option>
         </select>
       </div>
+
       <div class="field" style="margin-bottom:12px;">
         <label for="review-text">Comment</label>
         <textarea id="review-text" rows="3" required placeholder="What was the experience like?"></textarea>
       </div>
+
       <div class="modal-actions">
         <button type="button" class="btn btn--ghost" id="review-cancel">Cancel</button>
         <button type="submit" class="btn btn--accent">Submit review</button>
@@ -177,11 +337,11 @@
   </div>
 </div>
 
-<!-- ========== SCRIPTS ========== -->
 <script src="js/auth.js?v=8"></script>
 <script src="js/api.js?v=14"></script>
 <script src="js/main.js?v=11"></script>
 <script src="js/ahewa-nav.js"></script>
+<script src="js/booking-pay.js"></script>
 <script src="js/dashboard.js"></script>
 </body>
 </html>

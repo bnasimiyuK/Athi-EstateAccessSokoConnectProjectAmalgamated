@@ -186,7 +186,7 @@ function setupCreateModal() {
     const type = typeSel.value;
     if (!affectedId || !type) { preview.style.display = "none"; return; }
 
-    const amount = type === "PRINCIPAL" ? 1200 : 700;
+    const amount = type === "PRINCIPAL" ? 2 : 1;
     const billingCount = ALL_MEMBERS.length - 1;
     const total = amount * billingCount;
     const affectedName = affectedSel.options[affectedSel.selectedIndex].textContent;

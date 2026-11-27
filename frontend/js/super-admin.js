@@ -58,7 +58,6 @@
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      // Try to extract a JSON error message
       let msg = body;
       try { const j = JSON.parse(body); if (j && j.error) msg = j.error; } catch {}
       const err = new Error(msg || `HTTP ${res.status}`);
@@ -181,31 +180,94 @@
   }
 
   /* ============================================================
-     CATEGORIES (with icon + full CRUD)
+     CATEGORIES (with icon + full CRUD + FILTERS)
      ============================================================ */
 
-  // Cache for mapping category_id → label (used by providers page)
   let _catCache = [];
+  
+  // Filter State
+  let _catFilterText = "";
+  let _catFilterLetter = "ALL";
 
   async function loadCategoriesPage() {
     const el = document.getElementById("categories-list");
     if (!el) return;
     el.innerHTML = emptyState("Loading categories…");
 
-    let cats = [];
     try {
       const res = await apiFetch("/categories");
-      cats = Array.isArray(res && res.data) ? res.data : [];
+      _catCache = Array.isArray(res && res.data) ? res.data : [];
     } catch (err) {
       console.error("[super-admin] categories load failed:", err);
       el.innerHTML = emptyState("Could not load categories.");
       return;
     }
 
-    _catCache = cats;
+    buildAzFilters();
+    renderCategoriesTable();
+  }
 
-    if (!cats.length) {
-      el.innerHTML = emptyState("No categories yet.");
+  function buildAzFilters() {
+    const container = document.getElementById("cat-az-filters");
+    if (!container || container.children.length > 1) return; // Already built
+
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+    alphabet.forEach(letter => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "az-btn";
+      btn.dataset.letter = letter;
+      btn.textContent = letter;
+      btn.style.cssText = "padding:4px 8px; background:#fff; color:#0066cc; border:1px solid #ccc; border-radius:4px; cursor:pointer; font-size:0.85rem;";
+      
+      btn.addEventListener("click", () => {
+        _catFilterLetter = letter;
+        updateAzButtonStyles();
+        renderCategoriesTable();
+      });
+      
+      container.appendChild(btn);
+    });
+  }
+
+  function updateAzButtonStyles() {
+    document.querySelectorAll(".az-btn").forEach(btn => {
+      if (btn.dataset.letter === _catFilterLetter) {
+        btn.style.background = "#0066cc";
+        btn.style.color = "#fff";
+        btn.style.borderColor = "#0066cc";
+        btn.style.fontWeight = "600";
+      } else {
+        btn.style.background = "#fff";
+        btn.style.color = "#0066cc";
+        btn.style.borderColor = "#ccc";
+        btn.style.fontWeight = "normal";
+      }
+    });
+  }
+
+  function renderCategoriesTable() {
+    const el = document.getElementById("categories-list");
+    if (!el) return;
+
+    let filtered = _catCache;
+
+    // Apply text search
+    if (_catFilterText) {
+      const q = _catFilterText.toLowerCase();
+      filtered = filtered.filter(c => (c.label || "").toLowerCase().includes(q));
+    }
+
+    // Apply A-Z filter
+    if (_catFilterLetter !== "ALL") {
+      filtered = filtered.filter(c => {
+        const firstLetter = (c.label || "").trim().charAt(0).toUpperCase();
+        return firstLetter === _catFilterLetter;
+      });
+    }
+
+    if (!filtered.length) {
+      el.innerHTML = emptyState("No categories match your filters.");
       return;
     }
 
@@ -216,7 +278,7 @@
             <tr><th>ID</th><th>Icon</th><th>Label</th><th>Actions</th></tr>
           </thead>
           <tbody>
-            ${cats.map((c) => `
+            ${filtered.map((c) => `
               <tr>
                 <td>${esc(c.id)}</td>
                 <td style="font-size:1.5rem; text-align:center;
@@ -240,7 +302,7 @@
       </div>
     `;
 
-    // Wire delete
+    // Re-wire delete buttons
     el.querySelectorAll("[data-del]").forEach((b) =>
       b.addEventListener("click", async () => {
         if (!confirm("Delete this category?")) return;
@@ -259,18 +321,49 @@
       })
     );
 
-    // Wire edit
+    // Re-wire edit buttons
     el.querySelectorAll("[data-edit]").forEach((b) =>
       b.addEventListener("click", () => {
         const id = parseInt(b.dataset.edit, 10);
-        const cat = cats.find((c) => c.id === id);
+        const cat = _catCache.find((c) => c.id === id);
         if (cat) openCategoryModal(cat);
       })
     );
   }
 
+  function wireCategoryFilters() {
+    const searchInput = document.getElementById("cat-search");
+    const clearBtn = document.getElementById("cat-search-clear");
+    const allBtn = document.querySelector('.az-btn[data-letter="ALL"]');
+
+    if (searchInput) {
+      searchInput.addEventListener("input", (e) => {
+        _catFilterText = e.target.value;
+        renderCategoriesTable();
+      });
+    }
+
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => {
+        _catFilterText = "";
+        _catFilterLetter = "ALL";
+        if (searchInput) searchInput.value = "";
+        updateAzButtonStyles();
+        renderCategoriesTable();
+      });
+    }
+
+    if (allBtn) {
+      allBtn.addEventListener("click", () => {
+        _catFilterLetter = "ALL";
+        updateAzButtonStyles();
+        renderCategoriesTable();
+      });
+    }
+  }
+
   /* ------------------------------------------------------------
-     Category modal (add / edit) — no hardcoded emoji
+     Category modal (add / edit)
      ------------------------------------------------------------ */
   let _catEditingId = null;
 
@@ -362,14 +455,13 @@
   }
 
   /* ============================================================
-     PROVIDERS (with human-readable category labels)
+     PROVIDERS
      ============================================================ */
   async function loadProvidersPage() {
     const el = document.getElementById("providers-list");
     if (!el) return;
     el.innerHTML = emptyState("Loading providers…");
 
-    // Ensure category cache is populated
     if (!_catCache.length) {
       try {
         const r = await apiFetch("/categories");
@@ -512,6 +604,7 @@
     if (document.getElementById("categories-list")) {
       loadCategoriesPage();
       wireCategoryModal();
+      wireCategoryFilters();
     }
     if (document.getElementById("providers-list")) {
       loadProvidersPage();

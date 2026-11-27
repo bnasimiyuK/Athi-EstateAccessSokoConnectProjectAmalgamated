@@ -1,161 +1,316 @@
 ﻿/* ============================================================
-   routes/bookings.js - SQL Server version
+   routes/bookings.js — SQL Server bookings API
    ============================================================ */
+
+"use strict";
 
 const express = require("express");
 const router = express.Router();
 const { getPool } = require("../db");
 const { requireAuth } = require("../middleware/auth");
 
-/* ------------------------------------------------------------
-   Helper: DB row → JSON frontend expects
-   ------------------------------------------------------------ */
+const VALID_STATUSES = new Set([
+  "requested",
+  "confirmed",
+  "in_progress",
+  "completed",
+  "cancelled",
+]);
+
+const VALID_PAYMENT_STATUSES = new Set([
+  "unpaid",
+  "pending",
+  "paid",
+  "failed",
+]);
+
+const SORT_ORDERS = {
+  job_newest: "b.job_date DESC, b.id DESC",
+  job_oldest: "b.job_date ASC, b.id ASC",
+  created_newest: "b.created_at DESC, b.id DESC",
+  provider_az: "p.name ASC, b.created_at DESC, b.id DESC",
+  service_az: "b.service ASC, b.created_at DESC, b.id DESC",
+};
+
 function bookingToJson(row) {
   return {
-    id:                 row.id,
-    providerId:         row.provider_id,
-    providerName:       row.provider_name,
-    service:            row.service,
-    date:               row.job_date,
-    notes:              row.notes || "",
-    residentName:       row.resident_name,
-    residentPhone:      row.resident_phone,
-    status:             row.status,
-    reviewed:           !!row.reviewed,
-    createdAt:          row.created_at,
+    id: row.id,
+    providerId: row.provider_id,
+    providerName: row.provider_name,
+    service: row.service,
+    date: row.job_date,
+    notes: row.notes || "",
+    residentName: row.resident_name,
+    residentPhone: row.resident_phone,
+    status: row.status,
+    reviewed: Boolean(row.reviewed),
+    createdAt: row.created_at,
     cancellationReason: row.cancellation_reason || null,
-    rating:             row.review_rating || null,
+    rating: row.review_rating || null,
+    amount: row.amount !== null && row.amount !== undefined
+      ? Number(row.amount)
+      : null,
+    paymentStatus: row.payment_status || "unpaid",
+    mpesaReceipt: row.mpesa_receipt || null,
+    paidAt: row.paid_at || null,
   };
 }
 
-/* ------------------------------------------------------------
-   Helper: apply scoping + optional filters to a request object
-   Called twice (once for COUNT, once for DATA) since mssql
-   inputs belong to a specific request.
-   ------------------------------------------------------------ */
-function applyBookingFilters(request, { status, providerId, phone }) {
+function isValidISODate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
+  );
+}
+
+/*
+ * Escape SQL LIKE wildcard characters in user search text.
+ * The query uses ESCAPE '~' so these characters are treated literally.
+ */
+function escapeLike(value) {
+  return value
+    .replace(/~/g, "~~")
+    .replace(/%/g, "~%")
+    .replace(/_/g, "~_")
+    .replace(/\[/g, "~[");
+}
+
+/*
+ * Bind all caller filters to a query request and return the shared WHERE.
+ * This helper is used for both count and data queries.
+ */
+function applyBookingFilters(request, filters) {
   const conditions = [];
 
-  if (status) {
+  if (filters.status) {
     conditions.push("b.status = @status");
-    request.input("status", status);
-  }
-  if (providerId !== undefined && providerId !== null) {
-    conditions.push("b.provider_id = @providerId");
-    request.input("providerId", providerId);
-  }
-  if (phone) {
-    conditions.push("b.resident_phone = @phone");
-    request.input("phone", phone);
+    request.input("status", filters.status);
   }
 
-  return conditions.length ? "WHERE " + conditions.join(" AND ") : "";
+  if (filters.paymentStatus) {
+    conditions.push(
+      "COALESCE(NULLIF(b.payment_status, ''), 'unpaid') = @paymentStatus"
+    );
+    request.input("paymentStatus", filters.paymentStatus);
+  }
+
+  if (filters.providerId !== undefined && filters.providerId !== null) {
+    conditions.push("b.provider_id = @providerId");
+    request.input("providerId", filters.providerId);
+  }
+
+  if (filters.phone) {
+    conditions.push("b.resident_phone = @phone");
+    request.input("phone", filters.phone);
+  }
+
+  if (filters.search) {
+    conditions.push(
+      "(p.name LIKE @search ESCAPE '~' OR b.service LIKE @search ESCAPE '~')"
+    );
+    request.input("search", `%${escapeLike(filters.search)}%`);
+  }
+
+  if (filters.dateFrom) {
+    conditions.push("b.job_date >= @dateFrom");
+    request.input("dateFrom", filters.dateFrom);
+  }
+
+  if (filters.dateTo) {
+    conditions.push(
+      "b.job_date < DATEADD(day, 1, CONVERT(date, @dateTo))"
+    );
+    request.input("dateTo", filters.dateTo);
+  }
+
+  return conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 }
 
 /* ------------------------------------------------------------
    GET /api/bookings
-   Query params: ?status=X&page=N&limit=M
+   Query parameters:
+     page, limit, search, status, paymentStatus,
+     dateFrom, dateTo, sort
 
-   - If ?page present  → { data, total, page, limit, totalPages }
-   - Otherwise         → plain array (legacy behaviour)
+   Paginated response:
+     { data, total, page, limit, totalPages }
    ------------------------------------------------------------ */
 router.get("/", requireAuth, async (req, res, next) => {
   try {
     const pool = await getPool();
     const { role, id } = req.user;
-    const { status, page, limit } = req.query;
 
-    /* ---------- Resolve role-based scoping once ---------- */
+    const status = String(req.query.status || "").trim();
+    const paymentStatus = String(req.query.paymentStatus || "")
+      .trim()
+      .toLowerCase();
+    const search = String(req.query.search || "").trim().slice(0, 100);
+    const dateFrom = String(req.query.dateFrom || "").trim();
+    const dateTo = String(req.query.dateTo || "").trim();
+    const sortKey = String(req.query.sort || "job_newest").trim();
+
+    if (status && !VALID_STATUSES.has(status)) {
+      return res.status(400).json({
+        error: "Invalid status filter.",
+      });
+    }
+
+    if (paymentStatus && !VALID_PAYMENT_STATUSES.has(paymentStatus)) {
+      return res.status(400).json({
+        error: "Invalid payment status filter.",
+      });
+    }
+
+    if (dateFrom && !isValidISODate(dateFrom)) {
+      return res.status(400).json({
+        error: "From date must be a valid date in YYYY-MM-DD format.",
+      });
+    }
+
+    if (dateTo && !isValidISODate(dateTo)) {
+      return res.status(400).json({
+        error: "To date must be a valid date in YYYY-MM-DD format.",
+      });
+    }
+
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      return res.status(400).json({
+        error: "From date must be on or before the to date.",
+      });
+    }
+
+    // Sort expressions are selected only from this fixed whitelist.
+    const orderBy = SORT_ORDERS[sortKey];
+    if (!orderBy) {
+      return res.status(400).json({
+        error: "Invalid sort option.",
+      });
+    }
+
     let providerId;
     let phone;
 
-    if (role === "vendor") {
+    if (role === "vendor" || role === "provider") {
       providerId = id;
     } else if (role === "resident") {
-      const me = await pool.request()
+      const residentResult = await pool
+        .request()
         .input("id", id)
         .query("SELECT phone FROM Residents WHERE id = @id");
-      phone = me.recordset[0]?.phone;
 
-      // No phone on file → no bookings. Return the appropriate empty shape.
+      phone = residentResult.recordset[0]?.phone;
+
       if (!phone) {
-        if (page !== undefined) {
+        if (req.query.page !== undefined) {
+          const requestedLimit = Math.min(
+            100,
+            Math.max(1, parseInt(req.query.limit, 10) || 10)
+          );
+
           return res.json({
-            data: [], total: 0, page: 1,
-            limit: parseInt(limit, 10) || 20, totalPages: 1,
+            data: [],
+            total: 0,
+            page: 1,
+            limit: requestedLimit,
+            totalPages: 1,
           });
         }
+
         return res.json([]);
       }
     }
-    // admin → no scoping (providerId and phone remain undefined)
 
-    const scopeFilters = { status, providerId, phone };
+    const filters = {
+      status,
+      paymentStatus,
+      search,
+      dateFrom,
+      dateTo,
+      providerId,
+      phone,
+    };
 
-    const baseSelect = `
-      SELECT b.*, p.name AS provider_name, r.rating AS review_rating
-      FROM Bookings b
-      LEFT JOIN Providers p ON p.id = b.provider_id
-      LEFT JOIN Reviews r ON r.booking_id = b.id
-    `;
+    const paginated = req.query.page !== undefined;
+    const requestedPage = Math.max(
+      1,
+      parseInt(req.query.page, 10) || 1
+    );
+    const limit = Math.min(
+      100,
+      Math.max(1, parseInt(req.query.limit, 10) || 10)
+    );
 
-    /* ============================================================
-       PAGINATED MODE (when ?page is provided)
-       ============================================================ */
-    if (page !== undefined) {
-      const pageNum  = Math.max(1, parseInt(page, 10) || 1);
-      const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
-      const offset   = (pageNum - 1) * limitNum;
+    const whereRequest = pool.request();
+    const whereClause = applyBookingFilters(whereRequest, filters);
 
-      // ---------- COUNT query ----------
-      const countReq = pool.request();
-      const whereClause = applyBookingFilters(countReq, scopeFilters);
-
-      const countRes = await countReq.query(`
-        SELECT COUNT(*) AS total
+    if (paginated) {
+      const countResult = await whereRequest.query(`
+        SELECT COUNT_BIG(*) AS total
         FROM Bookings b
+        LEFT JOIN Providers p ON p.id = b.provider_id
         ${whereClause}
       `);
-      const total = countRes.recordset[0].total || 0;
 
-      // ---------- DATA query (same WHERE + OFFSET/FETCH) ----------
-      const dataReq = pool.request();
-      applyBookingFilters(dataReq, scopeFilters);   // re-bind same inputs
-      dataReq.input("offset", offset);
-      dataReq.input("limit",  limitNum);
+      const total = Number(countResult.recordset[0]?.total || 0);
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+      const page = Math.min(requestedPage, totalPages);
+      const offset = (page - 1) * limit;
 
-      const dataRes = await dataReq.query(`
-        ${baseSelect}
+      const dataRequest = pool.request();
+      applyBookingFilters(dataRequest, filters);
+      dataRequest.input("offset", offset);
+      dataRequest.input("limit", limit);
+
+      const dataResult = await dataRequest.query(`
+        SELECT
+          b.*,
+          p.name AS provider_name,
+          review.review_rating
+        FROM Bookings b
+        LEFT JOIN Providers p ON p.id = b.provider_id
+        OUTER APPLY (
+          SELECT MAX(r.rating) AS review_rating
+          FROM Reviews r
+          WHERE r.booking_id = b.id
+        ) review
         ${whereClause}
-        ORDER BY b.created_at DESC
+        ORDER BY ${orderBy}
         OFFSET @offset ROWS
         FETCH NEXT @limit ROWS ONLY
       `);
 
       return res.json({
-        data:       dataRes.recordset.map(bookingToJson),
+        data: dataResult.recordset.map(bookingToJson),
         total,
-        page:       pageNum,
-        limit:      limitNum,
-        totalPages: Math.ceil(total / limitNum) || 1,
+        page,
+        limit,
+        totalPages,
       });
     }
 
-    /* ============================================================
-       LEGACY MODE (no ?page → plain array)
-       ============================================================ */
-    const request = pool.request();
-    const whereClause = applyBookingFilters(request, scopeFilters);
-
-    const result = await request.query(`
-      ${baseSelect}
+    // Legacy callers without page receive a plain array.
+    const legacyResult = await whereRequest.query(`
+      SELECT
+        b.*,
+        p.name AS provider_name,
+        review.review_rating
+      FROM Bookings b
+      LEFT JOIN Providers p ON p.id = b.provider_id
+      OUTER APPLY (
+        SELECT MAX(r.rating) AS review_rating
+        FROM Reviews r
+        WHERE r.booking_id = b.id
+      ) review
       ${whereClause}
-      ORDER BY b.created_at DESC
+      ORDER BY ${orderBy}
     `);
 
-    res.json(result.recordset.map(bookingToJson));
-  } catch (err) {
-    next(err);
+    return res.json(legacyResult.recordset.map(bookingToJson));
+  } catch (error) {
+    return next(error);
   }
 });
 
@@ -165,27 +320,49 @@ router.get("/", requireAuth, async (req, res, next) => {
 router.post("/", async (req, res, next) => {
   try {
     const {
-      providerId, service, date, notes = "",
-      residentName = null, residentPhone = null,
+      providerId,
+      service,
+      date,
+      notes = "",
+      residentName = null,
     } = req.body;
 
+    let residentPhone = req.body.residentPhone || null;
+
     if (!providerId || !service || !date) {
-      return res.status(400).json({ error: "Missing required booking fields." });
+      return res.status(400).json({
+        error: "Missing required booking fields.",
+      });
     }
 
     const providerIdInt = parseInt(providerId, 10);
-    if (isNaN(providerIdInt)) {
-      return res.status(400).json({ error: "Invalid provider id" });
+    if (!Number.isInteger(providerIdInt) || providerIdInt <= 0) {
+      return res.status(400).json({
+        error: "Invalid provider id.",
+      });
     }
 
     const pool = await getPool();
 
-    const inserted = await pool.request()
-      .input("providerId",    providerIdInt)
-      .input("service",       service)
-      .input("job_date",      date)
-      .input("notes",         notes)
-      .input("residentName",  residentName)
+    // A logged-in resident can only create a booking using their own phone.
+    if (req.user?.role === "resident") {
+      const residentResult = await pool
+        .request()
+        .input("id", req.user.id)
+        .query("SELECT phone FROM Residents WHERE id = @id");
+
+      if (residentResult.recordset[0]?.phone) {
+        residentPhone = residentResult.recordset[0].phone;
+      }
+    }
+
+    const inserted = await pool
+      .request()
+      .input("providerId", providerIdInt)
+      .input("service", service)
+      .input("job_date", date)
+      .input("notes", notes)
+      .input("residentName", residentName)
       .input("residentPhone", residentPhone)
       .query(`
         INSERT INTO Bookings
@@ -197,103 +374,204 @@ router.post("/", async (req, res, next) => {
            @residentName, @residentPhone, 'requested', 0)
       `);
 
-    const enriched = await pool.request()
-      .input("id", inserted.recordset[0].id)
+    const bookingId = inserted.recordset[0].id;
+
+    const enriched = await pool
+      .request()
+      .input("id", bookingId)
       .query(`
-        SELECT b.*, p.name AS provider_name, NULL AS review_rating
+        SELECT
+          b.*,
+          p.name AS provider_name,
+          CAST(NULL AS INT) AS review_rating
         FROM Bookings b
         LEFT JOIN Providers p ON p.id = b.provider_id
         WHERE b.id = @id
       `);
 
-    res.status(201).json(bookingToJson(enriched.recordset[0]));
-  } catch (err) {
-    next(err);
+    return res.status(201).json(bookingToJson(enriched.recordset[0]));
+  } catch (error) {
+    return next(error);
   }
 });
 
 /* ------------------------------------------------------------
-   PATCH /api/bookings/:id  { status, reviewed, cancellationReason }
+   PATCH /api/bookings/:id
    ------------------------------------------------------------ */
 router.patch("/:id", requireAuth, async (req, res, next) => {
   try {
     const id = parseInt(req.params.id, 10);
-    if (isNaN(id)) return res.status(400).json({ error: "Invalid booking id" });
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: "Invalid booking id." });
+    }
 
-    const VALID_STATUSES = ['requested', 'confirmed', 'in_progress', 'completed', 'cancelled'];
-    if (req.body.status && !VALID_STATUSES.includes(req.body.status)) {
-      return res.status(400).json({ error: `Invalid status. Must be one of: ${VALID_STATUSES.join(', ')}` });
+    if (
+      req.body.status &&
+      !VALID_STATUSES.has(req.body.status)
+    ) {
+      return res.status(400).json({
+        error:
+          "Invalid status. Allowed values: " +
+          Array.from(VALID_STATUSES).join(", "),
+      });
     }
 
     const pool = await getPool();
 
-    /* 1. Load the booking to check ownership */
-    const row = await pool.request()
+    const bookingResult = await pool
+      .request()
       .input("id", id)
-      .query("SELECT provider_id, resident_phone FROM Bookings WHERE id = @id");
-    if (!row.recordset.length) {
-      return res.status(404).json({ error: "Booking not found" });
-    }
-    const booking = row.recordset[0];
-    const { role, id: uid } = req.user;
+      .query(`
+        SELECT provider_id, resident_phone, amount, payment_status
+        FROM Bookings
+        WHERE id = @id
+      `);
 
-    const isAdmin        = role === "admin";
-    const isOwnerVendor  = role === "vendor" && booking.provider_id === uid;
+    const booking = bookingResult.recordset[0];
+    if (!booking) {
+      return res.status(404).json({ error: "Booking not found." });
+    }
+
+    const { role, id: userId } = req.user;
+    const isAdmin = role === "admin" || role === "super-admin";
+    const isOwnerVendor =
+      (role === "vendor" || role === "provider") &&
+      Number(booking.provider_id) === Number(userId);
 
     let isOwnerResident = false;
     if (role === "resident") {
-      const me = await pool.request()
-        .input("id", uid)
+      const residentResult = await pool
+        .request()
+        .input("id", userId)
         .query("SELECT phone FROM Residents WHERE id = @id");
-      const myPhone = me.recordset[0]?.phone;
-      isOwnerResident = myPhone && booking.resident_phone === myPhone;
+
+      const residentPhone = residentResult.recordset[0]?.phone;
+      isOwnerResident =
+        Boolean(residentPhone) &&
+        residentPhone === booking.resident_phone;
     }
 
     if (!isAdmin && !isOwnerVendor && !isOwnerResident) {
-      return res.status(403).json({ error: "You cannot modify this booking." });
+      return res.status(403).json({
+        error: "You cannot modify this booking.",
+      });
     }
 
-    /* 2. Build the UPDATE from allowed fields */
-    const fields = {
-      status:              req.body.status,
-      reviewed:            req.body.reviewed,
-      cancellation_reason: req.body.cancellationReason,
-    };
+    // Residents may cancel their own booking, but cannot set its status,
+    // amount, or review flag.
+    if (
+      isOwnerResident &&
+      !isAdmin &&
+      req.body.status &&
+      req.body.status !== "cancelled"
+    ) {
+      return res.status(403).json({
+        error: "Residents can only cancel a booking.",
+      });
+    }
 
-    const request = pool.request().input("id", id);
-    const sets = [];
+    if (req.body.amount !== undefined) {
+      if (!isAdmin && !isOwnerVendor) {
+        return res.status(403).json({
+          error: "Only the vendor can set the amount.",
+        });
+      }
 
-    for (const [col, val] of Object.entries(fields)) {
-      if (val !== undefined) {
-        request.input(col, col === "reviewed" ? (val ? 1 : 0) : val);
-        sets.push(`${col} = @${col}`);
+      const amount = Number(req.body.amount);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 150000) {
+        return res.status(400).json({
+          error: "Amount must be between 1 and 150,000.",
+        });
+      }
+
+      if (["paid", "pending"].includes(booking.payment_status)) {
+        return res.status(409).json({
+          error: "The amount cannot change once payment has started.",
+        });
       }
     }
 
-    if (!sets.length) {
-      return res.status(400).json({ error: "No updatable fields provided" });
+    if (
+      req.body.status === "confirmed" ||
+      req.body.status === "completed"
+    ) {
+      const amountIsSet =
+        Number(booking.amount) > 0 ||
+        req.body.amount !== undefined;
+
+      if (!amountIsSet && (isOwnerVendor || isAdmin)) {
+        return res.status(400).json({
+          error:
+            "Set the booking amount before " +
+            (req.body.status === "confirmed"
+              ? "confirming the booking."
+              : "completing the job."),
+        });
+      }
     }
 
-    /* 3. Run the update */
-    await request.query(`
-      UPDATE Bookings SET ${sets.join(", ")}
+    const allowedFields = {
+      status: req.body.status,
+      reviewed: req.body.reviewed,
+      cancellation_reason: req.body.cancellationReason,
+      amount:
+        req.body.amount !== undefined
+          ? Number(req.body.amount)
+          : undefined,
+    };
+
+    const updateRequest = pool.request().input("id", id);
+    const assignments = [];
+
+    for (const [column, value] of Object.entries(allowedFields)) {
+      if (value === undefined) continue;
+
+      if (column === "reviewed" && !isAdmin && !isOwnerResident) {
+        return res.status(403).json({
+          error: "Only the resident can mark a booking as reviewed.",
+        });
+      }
+
+      updateRequest.input(
+        column,
+        column === "reviewed" ? (value ? 1 : 0) : value
+      );
+      assignments.push(`${column} = @${column}`);
+    }
+
+    if (!assignments.length) {
+      return res.status(400).json({
+        error: "No updatable fields were provided.",
+      });
+    }
+
+    await updateRequest.query(`
+      UPDATE Bookings
+      SET ${assignments.join(", ")}
       WHERE id = @id
     `);
 
-    /* 4. Return the enriched row */
-    const enriched = await pool.request()
+    const updated = await pool
+      .request()
       .input("id", id)
       .query(`
-        SELECT b.*, p.name AS provider_name, r.rating AS review_rating
+        SELECT
+          b.*,
+          p.name AS provider_name,
+          review.review_rating
         FROM Bookings b
         LEFT JOIN Providers p ON p.id = b.provider_id
-        LEFT JOIN Reviews r ON r.booking_id = b.id
+        OUTER APPLY (
+          SELECT MAX(r.rating) AS review_rating
+          FROM Reviews r
+          WHERE r.booking_id = b.id
+        ) review
         WHERE b.id = @id
       `);
 
-    res.json(bookingToJson(enriched.recordset[0]));
-  } catch (err) {
-    next(err);
+    return res.json(bookingToJson(updated.recordset[0]));
+  } catch (error) {
+    return next(error);
   }
 });
 

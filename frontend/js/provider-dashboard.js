@@ -34,6 +34,20 @@ function statusBadge(status) {
   return `<span class="badge ${cls}">${escapeHtml(status.replace('_', ' '))}</span>`;
 }
 
+const kes = (n) => "KES " + Number(n).toLocaleString("en-KE");
+
+/* Ask the vendor for the price of the job. Returns a number or null (cancelled/invalid). */
+function askAmount(message, existing) {
+  const input = prompt(message, existing || "");
+  if (input === null) return null;
+  const amount = Number(String(input).replace(/,/g, ""));
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 150000) {
+    toast("Enter an amount between 1 and 150,000.");
+    return null;
+  }
+  return amount;
+}
+
 function getUser() {
   try { return JSON.parse(localStorage.getItem("asc_user") || "null"); }
   catch { return null; }
@@ -52,6 +66,18 @@ const shownCount = {           // how many of each status are currently visible
   completed:   SECTION_LIMIT,
   cancelled:   SECTION_LIMIT,
 };
+
+/* Payment status line for the vendor */
+function paymentRow(b) {
+  if (!b.amount) return "";
+  if (b.paymentStatus === "paid")
+    return `<li><span>Payment</span><span style="color:#27ae60;"><b>Paid</b>${b.mpesaReceipt ? " · " + escapeHtml(b.mpesaReceipt) : ""}</span></li>`;
+  if (b.paymentStatus === "pending")
+    return `<li><span>Payment</span><span style="color:#f39c12;">Awaiting M-Pesa PIN</span></li>`;
+  if (b.status === "completed")
+    return `<li><span>Payment</span><span>Not yet paid</span></li>`;
+  return "";
+}
 
 /* ---------------- booking card ---------------- */
 function bookingCard(b, variant) {
@@ -96,6 +122,8 @@ function bookingCard(b, variant) {
         <li><span>Date</span><span>${formatDate(b.date)}</span></li>
         ${b.notes ? `<li><span>Notes</span><span>${escapeHtml(b.notes)}</span></li>` : ""}
         <li><span>Requested</span><span>${formatDate(b.createdAt)}</span></li>
+        ${b.amount ? `<li><span>Amount</span><span><b>${kes(b.amount)}</b></span></li>` : ""}
+        ${paymentRow(b)}
         ${starsHtml}
         ${reasonHtml}
       </ul>
@@ -192,7 +220,11 @@ function wireActions() {
   const el = document.getElementById("provider-bookings");
 
   el.querySelectorAll("[data-confirm]").forEach((btn) =>
-    btn.addEventListener("click", () => updateStatus(btn.dataset.confirm, "confirmed"))
+    btn.addEventListener("click", () => {
+      const amount = askAmount("Amount you will charge for this job (KES):");
+      if (amount === null) return;
+      updateStatus(btn.dataset.confirm, "confirmed", null, { amount });
+    })
   );
 
   el.querySelectorAll("[data-start]").forEach((btn) =>
@@ -200,7 +232,19 @@ function wireActions() {
   );
 
   el.querySelectorAll("[data-complete]").forEach((btn) =>
-    btn.addEventListener("click", () => updateStatus(btn.dataset.complete, "completed"))
+    btn.addEventListener("click", () => {
+      const b = allBookings.find((x) => String(x.id) === String(btn.dataset.complete));
+      if (b && b.amount) {
+        // Quoted at acceptance: confirm it, allow an adjustment
+        const amount = askAmount("Final amount for this job (KES). Quoted: " + kes(b.amount), b.amount);
+        if (amount === null) return;
+        updateStatus(btn.dataset.complete, "completed", null, { amount });
+      } else {
+        const amount = askAmount("Final amount for this job (KES):");
+        if (amount === null) return;
+        updateStatus(btn.dataset.complete, "completed", null, { amount });
+      }
+    })
   );
 
   el.querySelectorAll("[data-decline]").forEach((btn) =>
@@ -227,9 +271,9 @@ function wireActions() {
 /* ------------------------------------------------------------
    Status update - reload all from server
    ------------------------------------------------------------ */
-async function updateStatus(id, status, reason = null) {
+async function updateStatus(id, status, reason = null, extra = {}) {
   try {
-    const payload = { status };
+    const payload = { status, ...extra };
     if (reason) payload.cancellationReason = reason;
 
     await Api.updateBooking(id, payload);

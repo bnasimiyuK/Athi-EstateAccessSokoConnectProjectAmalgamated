@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <script src="js/access.js"></script>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Categories &mdash; Super Admin</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
-<link rel="stylesheet" href="css/styles.css" />
-<link rel="icon" href="data:,">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Categories &mdash; Super Admin</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="icon" href="data:,">
 </head>
 <body class="discover-body has-sidebar" data-requires="auth super">
 
@@ -125,7 +125,7 @@
   <main class="container dx-main" style="padding: 40px 24px;">
 
   <!-- ================= PAGE HEAD ================= -->
-  <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
+  <div class="page-head" style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
     <div>
       <h1>Manage categories</h1>
       <p>Add, edit, or remove service categories. Paste any emoji as the icon.</p>
@@ -133,6 +133,26 @@
     <button id="btn-new-category" class="btn btn--accent" type="button">
       <i class="fas fa-plus"></i> New category
     </button>
+  </div>
+
+  <!-- ================= FILTER BAR ================= -->
+  <div style="background:#fff8d6; border:1px solid #e5d68a; border-radius:8px; padding:16px 20px; margin-bottom:20px;">
+    <!-- Search -->
+    <div style="display:flex; gap:12px; align-items:center; margin-bottom:14px; flex-wrap:wrap;">
+      <label style="font-weight:600; font-size:0.95rem;">Filter:</label>
+      <input type="text" id="cat-search" placeholder="Search category label..." 
+             style="flex:1; min-width:200px; padding:8px 12px; border:1px solid #ccc; border-radius:6px; font-size:0.95rem;">
+      <button type="button" id="cat-search-clear" class="btn btn--ghost btn--small" style="border:1px solid #ccc; background:#fff;">Clear filters</button>
+    </div>
+
+    <!-- A-Z Filter -->
+    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+      <label style="font-weight:600; font-size:0.95rem; margin-right:6px;">Starts with:</label>
+      <div id="cat-az-filters" style="display:flex; flex-wrap:wrap; gap:4px;">
+        <button class="az-btn is-active" data-letter="ALL" style="padding:4px 10px; background:#0066cc; color:#fff; border:1px solid #0066cc; border-radius:4px; cursor:pointer; font-weight:600;">All</button>
+        <!-- A-Z buttons injected by JS -->
+      </div>
+    </div>
   </div>
 
   <!-- ================= LIST ================= -->
@@ -164,7 +184,7 @@
                     border-radius:6px; font-size:1rem;" />
     </div>
 
-    <!-- Icon (text input only, no hardcoded emoji) -->
+    <!-- Icon -->
     <div class="field" style="margin-bottom:8px;">
       <label for="cat-icon">Icon (emoji)</label>
       <div style="display:flex; gap:8px; align-items:stretch;">
@@ -182,13 +202,6 @@
                 class="btn btn--ghost btn--small"
                 style="min-width:70px;">Clear</button>
       </div>
-      <small style="color:var(--ink-70, #4a5670); display:block;
-                    margin-top:6px; line-height:1.5;">
-        Paste any emoji you like. Sources:
-        <a href="https://getemoji.com/" target="_blank" rel="noopener">getemoji.com</a>,
-        <a href="https://emojipedia.org/" target="_blank" rel="noopener">emojipedia.org</a>,
-        or copy from your phone&rsquo;s keyboard.
-      </small>
     </div>
 
     <!-- Actions -->
@@ -201,14 +214,13 @@
 </div>
 
 <!-- ============================================================
-     SCRIPTS (order matters)
+     SCRIPTS
      ============================================================ -->
 <script src="js/auth.js?v=8"></script>
 <script src="js/api.js?v=14"></script>
 <script src="js/main.js?v=11"></script>
-  <script src="js/ahewa-nav.js"></script>
+<script src="js/ahewa-nav.js"></script>
 <script src="js/super-admin.js"></script>
 
 </body>
 </html>
-

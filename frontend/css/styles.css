@@ -8129,3 +8129,344 @@ main.get-hero {
   .trip-card_footer { flex-wrap: wrap; }
   .trip-code_value { font-size: 1.3rem; letter-spacing: 4px; }
 }
+/* ============================================================
+   Resident dashboard — booking page
+   Uses the Athi Soko Discover palette and typography.
+   ============================================================ */
+
+body.discover-body.has-sidebar .side-rail__content {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(240, 238, 231, 0.35) 0,
+      var(--paper) 260px
+    );
+}
+
+body.discover-body.has-sidebar .dx-main {
+  max-width: 1120px;
+  padding-top: 26px;
+  padding-bottom: 56px;
+}
+
+body.discover-body.has-sidebar .page-head {
+  padding: 28px 0 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+}
+
+body.discover-body.has-sidebar .page-head h1 {
+  color: var(--ink);
+  letter-spacing: -0.025em;
+  margin-bottom: 8px;
+}
+
+body.discover-body.has-sidebar .page-head p {
+  max-width: 58ch;
+  color: var(--ink-70);
+}
+
+/* ---------- Filter toolbar ---------- */
+
+.booking-filters {
+  display: grid;
+  grid-template-columns:
+    minmax(220px, 2fr)
+    repeat(3, minmax(145px, 1fr))
+    minmax(115px, 0.75fr);
+  gap: 12px;
+  align-items: end;
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 10px rgba(22, 35, 63, 0.035);
+}
+
+.booking-filter {
+  min-width: 0;
+}
+
+.booking-filter label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ink-70);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.booking-filter input,
+.booking-filter select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background 0.15s ease;
+}
+
+.booking-filter input:hover,
+.booking-filter select:hover {
+  border-color: #bdb7a8;
+}
+
+.booking-filter input:focus,
+.booking-filter select:focus {
+  border-color: var(--ochre);
+  outline: none;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(200, 134, 42, 0.13);
+}
+
+.booking-filter--dates {
+  grid-column: span 2;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.booking-filter-actions {
+  display: flex;
+  align-items: end;
+  padding-bottom: 1px;
+}
+
+/* ---------- Booking table ---------- */
+
+body.discover-body.has-sidebar #booking-list.section {
+  padding: 0;
+}
+
+.booking-table-wrap,
+#booking-list .table-wrap {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: #fff;
+  box-shadow: 0 1px 0 rgba(22, 35, 63, 0.025);
+}
+
+body.discover-body.has-sidebar .booking-table,
+body.discover-body.has-sidebar #booking-list table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.88rem;
+}
+
+body.discover-body.has-sidebar .booking-table th,
+body.discover-body.has-sidebar #booking-list th {
+  height: 46px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-dim);
+  color: var(--ink-70);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+body.discover-body.has-sidebar .booking-table td,
+body.discover-body.has-sidebar #booking-list td {
+  padding: 15px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  vertical-align: middle;
+  transition: background 0.12s ease;
+}
+
+body.discover-body.has-sidebar .booking-table tbody tr:nth-child(even) td,
+body.discover-body.has-sidebar #booking-list tbody tr:nth-child(even) td {
+  background: rgba(240, 238, 231, 0.25);
+}
+
+body.discover-body.has-sidebar .booking-table tbody tr:hover td,
+body.discover-body.has-sidebar #booking-list tbody tr:hover td {
+  background: rgba(227, 239, 233, 0.42);
+}
+
+body.discover-body.has-sidebar .booking-table tbody tr:last-child td,
+body.discover-body.has-sidebar #booking-list tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+body.discover-body.has-sidebar .booking-table td:first-child,
+body.discover-body.has-sidebar #booking-list td:first-child {
+  min-width: 145px;
+  font-weight: 700;
+}
+
+body.discover-body.has-sidebar .booking-table td:nth-child(2),
+body.discover-body.has-sidebar #booking-list td:nth-child(2) {
+  min-width: 180px;
+  color: var(--ink-70);
+}
+
+/* ---------- Status badges ---------- */
+
+body.discover-body.has-sidebar #booking-list .badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+body.discover-body.has-sidebar #booking-list .badge[style*="f39c12"] {
+  border-color: #dfb65f;
+  background: var(--amber-tint) !important;
+  color: var(--ochre-dark) !important;
+}
+
+body.discover-body.has-sidebar #booking-list .badge[style*="3498db"] {
+  border-color: #9eb7cd;
+  background: #e7eef5 !important;
+  color: #355a78 !important;
+}
+
+body.discover-body.has-sidebar #booking-list .badge[style*="9b59b6"] {
+  border-color: #bba9cf;
+  background: #f0ebf5 !important;
+  color: #71568a !important;
+}
+
+body.discover-body.has-sidebar #booking-list .badge[style*="27ae60"] {
+  border-color: #9fc8b7;
+  background: var(--teal-tint) !important;
+  color: var(--teal) !important;
+}
+
+body.discover-body.has-sidebar #booking-list .badge[style*="e74c3c"] {
+  border-color: #ddb1a5;
+  background: var(--clay-tint) !important;
+  color: var(--clay) !important;
+}
+
+/* ---------- Actions and empty state ---------- */
+
+body.discover-body.has-sidebar #booking-list .btn {
+  min-height: 34px;
+  box-shadow: none;
+}
+
+body.discover-body.has-sidebar #booking-list .btn--accent {
+  border-color: var(--ochre);
+  background: var(--ochre);
+  color: #fff;
+}
+
+body.discover-body.has-sidebar #booking-list .btn--accent:hover {
+  border-color: var(--ochre-dark);
+  background: var(--ochre-dark);
+}
+
+body.discover-body.has-sidebar #booking-list .btn--ghost {
+  border-color: var(--line);
+  color: var(--ink);
+  background: #fff;
+}
+
+body.discover-body.has-sidebar #booking-list .btn--ghost:hover {
+  border-color: var(--ink);
+  background: var(--paper);
+}
+
+body.discover-body.has-sidebar #booking-list .empty-state,
+body.discover-body.has-sidebar #booking-list .booking-empty {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background:
+    linear-gradient(
+      135deg,
+      var(--paper) 0,
+      var(--paper-dim) 100%
+    );
+  color: var(--ink-70);
+  box-shadow: var(--shadow-card);
+}
+
+/* ---------- Pagination ---------- */
+
+.booking-pagination,
+#booking-list [style*="border-top"] {
+  border-top-color: var(--line) !important;
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 1000px) {
+  .booking-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .booking-filter--search {
+    grid-column: 1 / -1;
+  }
+
+  .booking-filter--dates {
+    grid-column: 1 / -1;
+  }
+
+  .booking-table-wrap,
+  #booking-list .table-wrap {
+    overflow-x: auto;
+  }
+
+  body.discover-body.has-sidebar .booking-table,
+  body.discover-body.has-sidebar #booking-list table {
+    min-width: 760px;
+  }
+}
+
+@media (max-width: 560px) {
+  body.discover-body.has-sidebar .dx-main {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  body.discover-body.has-sidebar .page-head {
+    align-items: flex-start;
+  }
+
+  .booking-filters {
+    grid-template-columns: 1fr;
+    padding: 12px;
+  }
+
+  .booking-filter--search,
+  .booking-filter--dates,
+  .booking-filter-actions {
+    grid-column: 1;
+  }
+
+  .booking-filter--dates {
+    grid-template-columns: 1fr;
+  }
+
+  body.discover-body.has-sidebar .booking-table td,
+  body.discover-body.has-sidebar #booking-list td,
+  body.discover-body.has-sidebar .booking-table th,
+  body.discover-body.has-sidebar #booking-list th {
+    padding-right: 11px;
+    padding-left: 11px;
+  }
+}

@@ -173,4 +173,30 @@ document.addEventListener("DOMContentLoaded", () => {
   /* Form submit */
   const form = document.getElementById("loginForm");
   if (form) form.addEventListener("submit", handleLogin);
+
+  /* ----------------------------------------------------------
+     Password Visibility Toggle
+     ---------------------------------------------------------- */
+  const toggleBtn = document.getElementById("togglePassword");
+  const passInput = document.getElementById("password");
+  
+  if (toggleBtn && passInput) {
+    toggleBtn.addEventListener("click", () => {
+      // Toggle the type attribute
+      const type = passInput.getAttribute("type") === "password" ? "text" : "password";
+      passInput.setAttribute("type", type);
+      
+      // Toggle the icon
+      const icon = toggleBtn.querySelector("i");
+      if (type === "text") {
+        icon.classList.remove("fa-eye");
+        icon.classList.add("fa-eye-slash");
+        toggleBtn.setAttribute("aria-label", "Hide password");
+      } else {
+        icon.classList.remove("fa-eye-slash");
+        icon.classList.add("fa-eye");
+        toggleBtn.setAttribute("aria-label", "Show password");
+      }
+    });
+  }
 });
