@@ -1,12 +1,5 @@
 /* ============================================================
    routes/mpesa.js — M-Pesa STK push integration
-   Endpoints:
-     POST /api/mpesa/stkpush       (public)   initiate STK push for a signup
-     POST /api/mpesa/pay-invoice   (resident) initiate STK for an existing invoice
-     POST /api/mpesa/pay-for       (resident) initiate STK for a set of fees
-     POST /api/mpesa/callback      (public)   Safaricom calls back on completion
-     POST /api/mpesa/query         (public)   frontend polls this for status
-     POST /api/mpesa/simulate      (dev)      fake a successful callback
    ============================================================ */
 
 const express  = require("express");
@@ -29,10 +22,6 @@ function currentMonth() {
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-/* ------------------------------------------------------------
-   Helper: sync an AHEWA_EVENT invoice payment into the
-   AhewaContributions table so the welfare portal stays in sync.
-   ------------------------------------------------------------ */
 async function syncAhewaContribution(tx, invoiceId, newPaid, fullyPaid) {
   await tx.request()
     .input("invoiceId", invoiceId)
@@ -48,12 +37,8 @@ async function syncAhewaContribution(tx, invoiceId, newPaid, fullyPaid) {
     `);
 }
 
-/* ------------------------------------------------------------
-   finalizeSignupFromPayload
-   ------------------------------------------------------------ */
 async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed, includeAHEWA) {
   const { fullName, phone, email, courtId, password } = payload;
-
   const courtIdInt   = parseInt(courtId, 10);
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   const now          = new Date();
@@ -65,7 +50,6 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
   await tx.begin();
 
   try {
-    /* ---- 1. Resident ---- */
     const inserted = await tx.request()
       .input("fullName",  fullName.trim())
       .input("phone",     phone.trim())
@@ -83,7 +67,6 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
     const residentId  = inserted.recordset[0].id;
     const placeholder = `PENDING-${residentId}`;
 
-    /* ---- 2. AHE_REG invoice (paid) ---- */
     const aheInv = await tx.request()
       .input("rid", residentId)
       .input("h",   placeholder)
@@ -115,7 +98,6 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
            @rec, @ph, @date, @rid, 'AHE_REG', SYSUTCDATETIME())
       `);
 
-    /* ---- 3. AHEWA_REG invoice (paid) if includeAHEWA ---- */
     let ahewaInvoiceId = null;
     if (includeAHEWA) {
       const ahewaInv = await tx.request()
@@ -150,12 +132,10 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
         `);
     }
 
-    /* ---- 4. Auto-approve resident ---- */
     await tx.request()
       .input("rid", residentId)
       .query(`UPDATE Residents SET verified = 1 WHERE id = @rid`);
 
-    /* ---- 5. First SERVICE invoice ---- */
     await tx.request()
       .input("rid", residentId)
       .input("h",   placeholder)
@@ -174,7 +154,6 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
       try {
         const tpl = residentApprovedEmail({ fullName: fullName.trim(), phone: phone.trim() });
         await sendMail({ to: email.trim(), subject: tpl.subject, text: tpl.text, html: tpl.html });
-        console.log(`[mpesa] welcome email sent to ${email}`);
       } catch (mailErr) {
         console.error("[mpesa] welcome email failed:", mailErr.message);
       }
@@ -187,9 +166,6 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
   }
 }
 
-/* ------------------------------------------------------------
-   finalizeInvoicePayment — for SERVICE / AHEWA_EVENT invoices
-   ------------------------------------------------------------ */
 async function finalizeInvoicePayment(pool, invoiceId, mpesaReceipt, phoneUsed) {
   const tx = pool.transaction();
   await tx.begin();
@@ -225,9 +201,12 @@ async function finalizeInvoicePayment(pool, invoiceId, mpesaReceipt, phoneUsed) 
         WHERE id = @id
       `);
 
+    // Fallback if the invoice has no house_number
+    const houseNumber = inv.house_number || `PENDING-${inv.resident_id}`;
+
     await tx.request()
       .input("inv",  invoiceId)
-      .input("h",    inv.house_number)
+      .input("h",    houseNumber)
       .input("rid",  inv.resident_id)
       .input("amt",  remaining)
       .input("rec",  mpesaReceipt)
@@ -243,7 +222,6 @@ async function finalizeInvoicePayment(pool, invoiceId, mpesaReceipt, phoneUsed) 
            @rec, @ph, @date, @rid, @type, SYSUTCDATETIME())
       `);
 
-    /* ---- If AHEWA event invoice, sync the contribution record ---- */
     if ((inv.type || "").toUpperCase() === "AHEWA_EVENT") {
       await syncAhewaContribution(tx, invoiceId, newPaid, fullyPaid);
     }
@@ -265,10 +243,6 @@ async function finalizeInvoicePayment(pool, invoiceId, mpesaReceipt, phoneUsed) 
   }
 }
 
-/* ------------------------------------------------------------
-   finalizeBillPayment — for the resident's "Pay via M-Pesa" flow
-   plan = { residentId, toCreate:[{type,amount}], toAllocate:[{invoiceId,amount,type}] }
-   ------------------------------------------------------------ */
 async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
   const { residentId, toCreate = [], toAllocate = [] } = plan;
 
@@ -284,11 +258,10 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
     const meQ = await tx.request()
       .input("id", residentId)
       .query("SELECT house_number FROM Residents WHERE id = @id");
+    // Fallback if the resident has no house number assigned yet
     const house = (meQ.recordset[0] && meQ.recordset[0].house_number) || `PENDING-${residentId}`;
 
-    /* ---- Create new invoices OR allocate to existing unpaid invoice ---- */
     for (const c of toCreate) {
-      /* Does an unpaid invoice for this (resident, type) already exist? */
       const dup = await tx.request()
         .input("rid",  residentId)
         .input("type", c.type)
@@ -301,7 +274,6 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
         `);
 
       if (dup.recordset.length) {
-        /* Allocate to existing invoice — do NOT create a duplicate */
         const inv = dup.recordset[0];
         const newPaid   = Number(inv.amount_paid) + Number(c.amount);
         const fullyPaid = newPaid >= Number(inv.amount_due);
@@ -335,15 +307,12 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
                     @rec, @ph, @date, @rid, @type, SYSUTCDATETIME())
           `);
 
-        /* Sync AHEWA_EVENT contribution if applicable */
         if ((c.type || "").toUpperCase() === "AHEWA_EVENT") {
           await syncAhewaContribution(tx, inv.id, newPaid, fullyPaid);
         }
-
-        continue;   // done — do NOT create a new invoice below
+        continue;
       }
 
-      /* Otherwise: create a new paid invoice as before */
       const invR = await tx.request()
         .input("rid", residentId)
         .input("h",   house)
@@ -376,17 +345,15 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
                   @rec, @ph, @date, @rid, @type, SYSUTCDATETIME())
         `);
 
-      /* Sync AHEWA_EVENT contribution if applicable */
       if ((c.type || "").toUpperCase() === "AHEWA_EVENT") {
         await syncAhewaContribution(tx, invId, Number(c.amount), true);
       }
     }
 
-    /* ---- Allocate to existing invoices ---- */
     for (const a of toAllocate) {
       const invQ = await tx.request()
         .input("id", a.invoiceId)
-        .query("SELECT amount_due, amount_paid, type FROM invoices WHERE id = @id");
+        .query("SELECT amount_due, amount_paid, type, house_number FROM invoices WHERE id = @id");
       if (!invQ.recordset.length) continue;
 
       const inv = invQ.recordset[0];
@@ -407,7 +374,7 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
 
       await tx.request()
         .input("inv",  a.invoiceId)
-        .input("h",    house)
+        .input("h",    inv.house_number || house) // Use invoice's house or fallback
         .input("rid",  residentId)
         .input("amt",  a.amount)
         .input("rec",  mpesaReceipt)
@@ -422,13 +389,11 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
                   @rec, @ph, @date, @rid, @type, SYSUTCDATETIME())
         `);
 
-      /* Sync AHEWA_EVENT contribution if applicable */
       if ((inv.type || "").toUpperCase() === "AHEWA_EVENT") {
         await syncAhewaContribution(tx, a.invoiceId, newPaid, fullyPaid);
       }
     }
 
-    /* ---- If AHEWA_REG was in the plan, flip the resident flag ---- */
     const hasAhewa = [...toCreate, ...toAllocate].some((x) => x.type === "AHEWA_REG");
     if (hasAhewa) {
       await tx.request()
@@ -436,7 +401,6 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
         .query(`UPDATE Residents SET join_ahewa = 1 WHERE id = @rid`);
     }
 
-    /* ---- Unblock if all overdue invoices are now clear ---- */
     const overdueQ = await tx.request()
       .input("rid", residentId)
       .query(`SELECT COUNT(*) AS n FROM invoices WHERE resident_id = @rid AND status = 'overdue'`);
@@ -454,9 +418,6 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
   }
 }
 
-/* ============================================================
-   POST /api/mpesa/stkpush
-   ============================================================ */
 router.post("/stkpush", async (req, res, next) => {
   try {
     const { phone, amount, purpose, includeAHEWA = false, signup } = req.body;
@@ -526,9 +487,6 @@ router.post("/stkpush", async (req, res, next) => {
   }
 });
 
-/* ============================================================
-   POST /api/mpesa/pay-invoice   (resident, auth)
-   ============================================================ */
 router.post("/pay-invoice", requireAuth, async (req, res, next) => {
   try {
     const { invoiceId, phone } = req.body;
@@ -547,7 +505,6 @@ router.post("/pay-invoice", requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: "Invoice already paid." });
     }
 
-    /* Also guard: has a verified payment already been recorded for this invoice? */
     const alreadyPaidQ = await pool.request()
       .input("invId", invoiceId)
       .query(`
@@ -565,8 +522,8 @@ router.post("/pay-invoice", requireAuth, async (req, res, next) => {
       .input("id", req.user.id)
       .query("SELECT phone FROM Residents WHERE id = @id");
     const residentPhone = (meQ.recordset[0] || {}).phone;
-    const targetPhone   = phone || residentPhone;
-    if (!targetPhone) return res.status(400).json({ error: "No phone number on file." });
+    const targetPhone   = mpesa.normalizePhone(phone || residentPhone);
+    if (!targetPhone) return res.status(400).json({ error: "No valid phone number on file." });
 
     const stk = await mpesa.stkPush({
       phone: targetPhone,
@@ -607,134 +564,260 @@ router.post("/pay-invoice", requireAuth, async (req, res, next) => {
   }
 });
 
-/* ============================================================
-   POST /api/mpesa/pay-for   (resident, auth)
-   Body: { items: ["SERVICE","AHE_REG","AHEWA_REG","AHEWA_EVENT"], invoiceId?: number }
-   Fires one STK for the total. Callback creates/allocates everything.
-   ============================================================ */
 router.post("/pay-for", requireAuth, async (req, res, next) => {
   try {
-    const { items = [], invoiceId } = req.body;
+    const { items = [], invoiceId, phone } = req.body;
+
     if (!Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ error: "Choose at least one item to pay." });
+      return res.status(400).json({
+        error: "Choose at least one item to pay.",
+      });
     }
 
     const pool = await getPool();
     const residentId = req.user.id;
 
-    const meQ = await pool.request()
+    const meQ = await pool
+      .request()
       .input("id", residentId)
-      .query("SELECT id, verified, join_ahewa, house_number, phone FROM Residents WHERE id = @id");
-    if (!meQ.recordset.length) return res.status(404).json({ error: "Resident not found." });
-    const me = meQ.recordset[0];
-    if (!me.verified) return res.status(403).json({ error: "Your account is not yet approved." });
+      .query(`
+        SELECT id, verified, join_ahewa, house_number, phone
+        FROM Residents
+        WHERE id = @id
+      `);
 
-    const feeAhe     = parseInt(process.env.FEE_AHE     || "1", 10);
-    const feeAhewa   = parseInt(process.env.FEE_AHEWA   || "1", 10);
+    if (!meQ.recordset.length) {
+      return res.status(404).json({ error: "Resident not found." });
+    }
+
+    const me = meQ.recordset[0];
+
+    if (!me.verified) {
+      return res.status(403).json({
+        error: "Your account is not yet approved.",
+      });
+    }
+
+    /*
+     * Use the submitted alternate number when present.
+     * Blank/null means use the registered number.
+     */
+    const requestedPhone =
+      typeof phone === "string" && phone.trim()
+        ? phone.trim()
+        : me.phone;
+
+    const targetPhone = mpesa.normalizePhone(requestedPhone);
+
+    if (!targetPhone) {
+      return res.status(400).json({
+        error: "Enter a valid M-Pesa phone number.",
+      });
+    }
+
+    const feeAhe = parseInt(process.env.FEE_AHE || "1", 10);
+    const feeAhewa = parseInt(process.env.FEE_AHEWA || "1", 10);
     const feeService = parseInt(process.env.FEE_SERVICE || "1", 10);
 
     let totalAmount = 0;
-    const toCreate   = [];
+    const toCreate = [];
     const toAllocate = [];
 
-    /* ---- AHE_REG ---- */
+    /* ---- AHE registration ---- */
     if (items.includes("AHE_REG")) {
-      const ahePaid = await pool.request()
+      const ahePaid = await pool
+        .request()
         .input("rid", residentId)
         .query(`
-          SELECT TOP 1 1 FROM payments
-          WHERE resident_id = @rid AND type = 'AHE_REG' AND status = 'verified'
+          SELECT TOP 1 1
+          FROM payments
+          WHERE resident_id = @rid
+            AND type = 'AHE_REG'
+            AND status = 'verified'
         `);
+
       if (ahePaid.recordset.length) {
-        return res.status(400).json({ error: "AHE registration is already paid." });
+        return res.status(400).json({
+          error: "AHE registration is already paid.",
+        });
       }
-      const aheUnpaid = await pool.request()
+
+      const aheUnpaid = await pool
+        .request()
         .input("rid", residentId)
         .query(`
-          SELECT id, amount_due, amount_paid FROM invoices
-          WHERE resident_id = @rid AND type = 'AHE_REG'
-            AND status IN ('unpaid','partial','overdue')
+          SELECT id, amount_due, amount_paid
+          FROM invoices
+          WHERE resident_id = @rid
+            AND type = 'AHE_REG'
+            AND status IN ('unpaid', 'partial', 'overdue')
+          ORDER BY id ASC
         `);
+
       if (aheUnpaid.recordset.length) {
-        const inv = aheUnpaid.recordset[0];
-        const remaining = Number(inv.amount_due) - Number(inv.amount_paid);
-        totalAmount += remaining;
-        toAllocate.push({ invoiceId: inv.id, amount: remaining, type: "AHE_REG" });
+        const invoice = aheUnpaid.recordset[0];
+        const remaining =
+          Number(invoice.amount_due) - Number(invoice.amount_paid || 0);
+
+        if (remaining > 0) {
+          totalAmount += remaining;
+          toAllocate.push({
+            invoiceId: invoice.id,
+            amount: remaining,
+            type: "AHE_REG",
+          });
+        }
       } else {
         totalAmount += feeAhe;
-        toCreate.push({ type: "AHE_REG", amount: feeAhe });
+        toCreate.push({
+          type: "AHE_REG",
+          amount: feeAhe,
+        });
       }
     }
 
-    /* ---- SERVICE ---- */
+    /* ---- Monthly service invoice ---- */
     if (items.includes("SERVICE")) {
-      const svcQ = await pool.request()
+      const serviceQ = await pool
+        .request()
         .input("rid", residentId)
         .query(`
           SELECT TOP 1 id, amount_due, amount_paid
           FROM invoices
-          WHERE resident_id = @rid AND type = 'SERVICE'
-            AND status IN ('unpaid','partial','overdue')
-          ORDER BY billing_month ASC
+          WHERE resident_id = @rid
+            AND type = 'SERVICE'
+            AND status IN ('unpaid', 'partial', 'overdue')
+            AND (amount_due - COALESCE(amount_paid, 0)) > 0
+          ORDER BY billing_month ASC, id ASC
         `);
-      if (svcQ.recordset.length) {
-        const inv = svcQ.recordset[0];
-        const remaining = Number(inv.amount_due) - Number(inv.amount_paid);
+
+      if (serviceQ.recordset.length) {
+        const invoice = serviceQ.recordset[0];
+        const remaining =
+          Number(invoice.amount_due) - Number(invoice.amount_paid || 0);
+
         totalAmount += remaining;
-        toAllocate.push({ invoiceId: inv.id, amount: remaining, type: "SERVICE" });
+        toAllocate.push({
+          invoiceId: invoice.id,
+          amount: remaining,
+          type: "SERVICE",
+        });
       } else {
         totalAmount += feeService;
-        toCreate.push({ type: "SERVICE", amount: feeService });
+        toCreate.push({
+          type: "SERVICE",
+          amount: feeService,
+        });
       }
     }
 
-    /* ---- AHEWA_REG ---- */
+    /* ---- AHEWA registration ---- */
     if (items.includes("AHEWA_REG")) {
-      const ahewaPaidChk = await pool.request()
+      const ahewaPaid = await pool
+        .request()
         .input("rid", residentId)
         .query(`
-          SELECT TOP 1 1 FROM payments
-          WHERE resident_id = @rid AND type = 'AHEWA_REG' AND status = 'verified'
+          SELECT TOP 1 1
+          FROM payments
+          WHERE resident_id = @rid
+            AND type = 'AHEWA_REG'
+            AND status = 'verified'
         `);
-      if (me.join_ahewa || ahewaPaidChk.recordset.length) {
-        return res.status(400).json({ error: "You are already an AHEWA member." });
+
+      if (me.join_ahewa || ahewaPaid.recordset.length) {
+        return res.status(400).json({
+          error: "You are already an AHEWA member.",
+        });
       }
-      const ahewaQ = await pool.request()
+
+      const ahewaUnpaid = await pool
+        .request()
         .input("rid", residentId)
-        .query(`SELECT id, amount_due, amount_paid FROM invoices
-                WHERE resident_id = @rid AND type = 'AHEWA_REG'
-                  AND status IN ('unpaid','partial','overdue')`);
-      if (ahewaQ.recordset.length) {
-        const inv = ahewaQ.recordset[0];
-        const remaining = Number(inv.amount_due) - Number(inv.amount_paid);
-        totalAmount += remaining;
-        toAllocate.push({ invoiceId: inv.id, amount: remaining, type: "AHEWA_REG" });
+        .query(`
+          SELECT id, amount_due, amount_paid
+          FROM invoices
+          WHERE resident_id = @rid
+            AND type = 'AHEWA_REG'
+            AND status IN ('unpaid', 'partial', 'overdue')
+          ORDER BY id ASC
+        `);
+
+      if (ahewaUnpaid.recordset.length) {
+        const invoice = ahewaUnpaid.recordset[0];
+        const remaining =
+          Number(invoice.amount_due) - Number(invoice.amount_paid || 0);
+
+        if (remaining > 0) {
+          totalAmount += remaining;
+          toAllocate.push({
+            invoiceId: invoice.id,
+            amount: remaining,
+            type: "AHEWA_REG",
+          });
+        }
       } else {
         totalAmount += feeAhewa;
-        toCreate.push({ type: "AHEWA_REG", amount: feeAhewa });
+        toCreate.push({
+          type: "AHEWA_REG",
+          amount: feeAhewa,
+        });
       }
     }
 
-    /* ---- AHEWA_EVENT ---- */
+    /* ---- AHEWA event invoice ---- */
     if (items.includes("AHEWA_EVENT")) {
-      if (!invoiceId) return res.status(400).json({ error: "AHEWA_EVENT requires invoiceId." });
-      const evQ = await pool.request()
-        .input("id",  invoiceId)
+      const parsedInvoiceId = parseInt(invoiceId, 10);
+
+      if (!Number.isInteger(parsedInvoiceId) || parsedInvoiceId <= 0) {
+        return res.status(400).json({
+          error: "AHEWA_EVENT requires a valid invoiceId.",
+        });
+      }
+
+      const eventInvoiceQ = await pool
+        .request()
+        .input("id", parsedInvoiceId)
         .input("rid", residentId)
-        .query(`SELECT * FROM invoices
-                WHERE id = @id AND resident_id = @rid AND type = 'AHEWA_EVENT'`);
-      if (!evQ.recordset.length) return res.status(404).json({ error: "Event invoice not found." });
-      const inv = evQ.recordset[0];
-      const remaining = Number(inv.amount_due) - Number(inv.amount_paid);
+        .query(`
+          SELECT id, amount_due, amount_paid, status
+          FROM invoices
+          WHERE id = @id
+            AND resident_id = @rid
+            AND type = 'AHEWA_EVENT'
+        `);
+
+      if (!eventInvoiceQ.recordset.length) {
+        return res.status(404).json({
+          error: "Event invoice not found.",
+        });
+      }
+
+      const invoice = eventInvoiceQ.recordset[0];
+      const remaining =
+        Number(invoice.amount_due) - Number(invoice.amount_paid || 0);
+
+      if (remaining <= 0 || invoice.status === "paid") {
+        return res.status(400).json({
+          error: "This event invoice has no remaining balance.",
+        });
+      }
+
       totalAmount += remaining;
-      toAllocate.push({ invoiceId: inv.id, amount: remaining, type: "AHEWA_EVENT" });
+      toAllocate.push({
+        invoiceId: invoice.id,
+        amount: remaining,
+        type: "AHEWA_EVENT",
+      });
     }
 
-    if (totalAmount <= 0) return res.status(400).json({ error: "Nothing to pay." });
+    if (totalAmount <= 0) {
+      return res.status(400).json({ error: "Nothing to pay." });
+    }
 
-    const targetPhone = me.phone;
-    if (!targetPhone) return res.status(400).json({ error: "No phone number on file." });
-
+    /*
+     * Use this exact normalized target number for both Daraja and
+     * the pending checkout record.
+     */
     const stk = await mpesa.stkPush({
       phone: targetPhone,
       amount: totalAmount,
@@ -742,27 +825,45 @@ router.post("/pay-for", requireAuth, async (req, res, next) => {
       transactionDesc: items.join("+").slice(0, 100),
     });
 
-    if (stk.ResponseCode !== "0") {
-      return res.status(400).json({ error: stk.ResponseDescription || "STK push rejected." });
+    if (!stk || stk.ResponseCode !== "0") {
+      return res.status(400).json({
+        error:
+          (stk && stk.ResponseDescription) ||
+          "STK push rejected.",
+        raw: stk && stk.raw,
+      });
     }
 
-    await pool.request()
+    await pool
+      .request()
       .input("crid", stk.CheckoutRequestID)
       .input("mrid", stk.MerchantRequestID)
-      .input("phone", mpesa.normalizePhone(targetPhone))
+      .input("phone", targetPhone)
       .input("amt", totalAmount)
       .input("purpose", "BILL")
-      .input("payload", JSON.stringify({ residentId, items, toCreate, toAllocate, invoiceId }))
+      .input(
+        "payload",
+        JSON.stringify({
+          residentId,
+          items,
+          toCreate,
+          toAllocate,
+          invoiceId: invoiceId || null,
+        })
+      )
       .query(`
         INSERT INTO mpesa_pending
-          (checkout_request_id, merchant_request_id, phone, amount, purpose, signup_payload, status)
-        VALUES (@crid, @mrid, @phone, @amt, @purpose, @payload, 'pending')
+          (checkout_request_id, merchant_request_id, phone, amount,
+           purpose, signup_payload, status)
+        VALUES
+          (@crid, @mrid, @phone, @amt, @purpose, @payload, 'pending')
       `);
 
-    res.json({
+    return res.json({
       ok: true,
       checkoutRequestId: stk.CheckoutRequestID,
       amount: totalAmount,
+      phone: targetPhone,
     });
   } catch (err) {
     console.error("[mpesa] pay-for error:", err.message);
@@ -770,9 +871,6 @@ router.post("/pay-for", requireAuth, async (req, res, next) => {
   }
 });
 
-/* ============================================================
-   POST /api/mpesa/callback
-   ============================================================ */
 router.post("/callback", async (req, res, next) => {
   try {
     console.log("[mpesa] callback received:", JSON.stringify(req.body));
@@ -805,6 +903,7 @@ router.post("/callback", async (req, res, next) => {
               updated_at = SYSUTCDATETIME()
           WHERE checkout_request_id = @crid
         `);
+      console.warn("[mpesa] Transaction failed:", stk.ResultDesc);
       return res.json({ ok: true });
     }
 
@@ -816,7 +915,6 @@ router.post("/callback", async (req, res, next) => {
       return res.json({ ok: true, already: true });
     }
 
-    /* ---- BILL: resident paid via "Pay via M-Pesa" modal ---- */
     if (row.purpose === "BILL") {
       const plan = JSON.parse(row.signup_payload || "{}");
       const result = await finalizeBillPayment(pool, plan, receipt, row.phone);
@@ -833,7 +931,6 @@ router.post("/callback", async (req, res, next) => {
       return res.json({ ok: true, ...result });
     }
 
-    /* ---- INVOICE:<id>: single invoice payment ---- */
     if (row.purpose && row.purpose.startsWith("INVOICE:")) {
       const invoiceId = parseInt(row.purpose.split(":")[1], 10);
       await finalizeInvoicePayment(pool, invoiceId, receipt, row.phone);
@@ -850,7 +947,6 @@ router.post("/callback", async (req, res, next) => {
       return res.json({ ok: true, invoiceId });
     }
 
-    /* ---- Signup ---- */
     const includeAHEWA = row.purpose === "AHE_REG+AHEWA_REG";
     const payload = JSON.parse(row.signup_payload || "{}");
     const result  = await finalizeSignupFromPayload(pool, payload, receipt, row.phone, includeAHEWA);
@@ -874,9 +970,6 @@ router.post("/callback", async (req, res, next) => {
   }
 });
 
-/* ============================================================
-   POST /api/mpesa/query
-   ============================================================ */
 router.post("/query", async (req, res, next) => {
   try {
     const { checkoutRequestId } = req.body;
@@ -905,9 +998,6 @@ router.post("/query", async (req, res, next) => {
   }
 });
 
-/* ============================================================
-   POST /api/mpesa/simulate   (dev-only)
-   ============================================================ */
 router.post("/simulate", async (req, res, next) => {
   try {
     if (!ENABLE_SIMULATE) {
@@ -978,7 +1068,6 @@ router.post("/simulate", async (req, res, next) => {
   }
 });
 
-/* Expose internal finalizers so jobs/reconcilePending.js can reuse them */
 router._finalizeBillPayment       = finalizeBillPayment;
 router._finalizeInvoicePayment    = finalizeInvoicePayment;
 router._finalizeSignupFromPayload = finalizeSignupFromPayload;

@@ -11,6 +11,8 @@
 
 /* API base is resolved asynchronously by api.js at page load. */
 let API = null;
+const eventCache = new Map();
+
 if (window.__apiReady) {
   window.__apiReady.then((base) => { API = base; });
 }
@@ -27,11 +29,16 @@ async function authFetch(path, options = {}) {
     Authorization: "Bearer " + (token || ""),
     ...(options.headers || {}),
   };
+
   const res = await fetch(API + path, { ...options, headers });
+
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
   }
+
+  // DELETE may successfully return HTTP 204 with no JSON body.
+  if (res.status === 204) return null;
   return res.json();
 }
 
@@ -247,13 +254,16 @@ function renderMembers(members, viewAll, myMember) {
    users can create new ones. The "View →" link is available to
    all so members can see the event they are contributing to.
    ============================================================ */
-function renderEvents(events) {
+function renderEvents(events, canManage) {
   const el = document.getElementById("events-table-wrap");
   if (!el) return;
 
+  eventCache.clear();
+  events.forEach((event) => eventCache.set(String(event.id), event));
+
   const tileEvents = document.getElementById("stat-events");
   if (tileEvents) {
-    tileEvents.textContent = events.filter(e => !e.is_closed).length;
+    tileEvents.textContent = events.filter((event) => !event.is_closed).length;
   }
 
   if (!events.length) {
@@ -273,32 +283,62 @@ function renderEvents(events) {
           <th>Billed / Paid</th>
           <th>Collected</th>
           <th>Status</th>
-          <th></th>
+          <th>Actions</th>
         </tr>
       </thead>
       <tbody>
-        ${events.map(e => {
-          const expected  = Number(e.expected || 0);
-          const collected = Number(e.collected || 0);
-          const pct       = expected ? Math.round((collected / expected) * 100) : 0;
-          const typeLabel = e.event_type === "PRINCIPAL" ? "Principal" : "Dependant";
-          const statusBadge = e.is_disbursed
+        ${events.map((event) => {
+          const expected = Number(event.expected || 0);
+          const collected = Number(event.collected || 0);
+          const pct = expected ? Math.round((collected / expected) * 100) : 0;
+          const typeLabel =
+            event.event_type === "PRINCIPAL" ? "Principal" : "Dependant";
+
+          const statusBadge = event.is_disbursed
             ? `<span class="badge" style="background:#d1fae5;color:#065f46;">Disbursed</span>`
-            : (e.approvals_count >= 3
+            : (event.approvals_count >= 3
               ? `<span class="badge" style="background:#fef3c7;color:#92400e;">Approved — pending disbursement</span>`
               : `<span class="badge badge--pending">Open</span>`);
 
+          const manageButtons = canManage
+            ? `
+              <button
+                class="btn btn--ghost btn--small"
+                type="button"
+                data-edit-event="${escapeHtml(event.id)}">
+                Edit
+              </button>
+              <button
+                class="btn btn--ghost btn--small"
+                type="button"
+                data-delete-event="${escapeHtml(event.id)}">
+                Delete
+              </button>
+            `
+            : "";
+
           return `
             <tr>
-              <td>${fmtDate(e.event_date)}</td>
-              <td>${escapeHtml(e.event_title)}</td>
-              <td>${escapeHtml(e.affected_member_name)} <span class="meta">(${escapeHtml(e.affected_member_house || "—")})</span></td>
+              <td>${fmtDate(event.event_date)}</td>
+              <td>${escapeHtml(event.event_title)}</td>
+              <td>
+                ${escapeHtml(event.affected_member_name)}
+                <span class="meta">(${escapeHtml(event.affected_member_house || "—")})</span>
+              </td>
               <td>${typeLabel}</td>
-              <td>${fmtMoney(e.contribution_amount)}</td>
-              <td>${e.members_paid} / ${e.members_billed}</td>
-              <td>${fmtMoney(collected)} <span class="meta">of ${fmtMoney(expected)} (${pct}%)</span></td>
+              <td>${fmtMoney(event.contribution_amount)}</td>
+              <td>${Number(event.members_paid || 0)} / ${Number(event.members_billed || 0)}</td>
+              <td>${fmtMoney(collected)}
+                <span class="meta">of ${fmtMoney(expected)} (${pct}%)</span>
+              </td>
               <td>${statusBadge}</td>
-              <td><a class="btn btn--ghost btn--small" href="ahewa-event.html?id=${e.id}">View →</a></td>
+              <td>
+                <a class="btn btn--ghost btn--small"
+                   href="ahewa-event.html?id=${encodeURIComponent(event.id)}">
+                  View →
+                </a>
+                ${manageButtons}
+              </td>
             </tr>
           `;
         }).join("")}
@@ -306,70 +346,101 @@ function renderEvents(events) {
     </table>
   `;
 }
-
 /* ============================================================
    CREATE EVENT MODAL — only wired for privileged users
    ============================================================ */
-function setupCreateModal(members, canCreate) {
-  const modal       = document.getElementById("modal-new-event");
-  const openBtn     = document.getElementById("btn-new-event");
-  const closeBtn    = document.getElementById("btn-cancel-event");
-  const form        = document.getElementById("form-new-event");
+function setupCreateModal(members, canManage) {
+  const modal = document.getElementById("modal-new-event");
+  const openBtn = document.getElementById("btn-new-event");
+  const closeBtn = document.getElementById("btn-cancel-event");
+  const form = document.getElementById("form-new-event");
   const affectedSel = document.getElementById("ev-affected");
-  const typeSel     = document.getElementById("ev-type");
-  const titleInput  = document.getElementById("ev-title");
-  const dateInput   = document.getElementById("ev-date");
-  const preview     = document.getElementById("ev-preview");
+  const typeSel = document.getElementById("ev-type");
+  const titleInput = document.getElementById("ev-title");
+  const dateInput = document.getElementById("ev-date");
+  const descriptionInput = document.getElementById("ev-description");
+  const preview = document.getElementById("ev-preview");
+  const eventIdInput = document.getElementById("ev-id");
+  const modalTitle = document.getElementById("ev-modal-title");
+  const submitButton = document.getElementById("btn-submit-event");
 
-  /* ---------- hide the trigger for non-privileged users ---------- */
-  if (!canCreate) {
+  if (!canManage) {
     if (openBtn) openBtn.style.display = "none";
-    if (modal)   modal.classList.remove("is-open");
-    // Don't bind any listeners; the modal is unreachable.
+    if (modal) modal.classList.remove("is-open");
     return;
   }
 
   if (!modal || !openBtn || !form || !affectedSel) return;
-  if (openBtn) openBtn.style.display = "";
 
-  // Populate affected member dropdown
+  openBtn.style.display = "";
   affectedSel.innerHTML =
     `<option value="">Select AHEWA member…</option>` +
-    members.map(m =>
-      `<option value="${m.id}">${escapeHtml(m.full_name)} — ${escapeHtml(m.house_number || "—")}</option>`
+    members.map((member) =>
+      `<option value="${escapeHtml(member.id)}">${escapeHtml(member.full_name)} — ${escapeHtml(member.house_number || "—")}</option>`
     ).join("");
 
-  // Default date = today
-  if (dateInput) dateInput.value = new Date().toISOString().slice(0, 10);
-
-  openBtn.addEventListener("click", () => {
-    modal.classList.add("is-open");
+  const setCreateMode = () => {
     form.reset();
+    eventIdInput.value = "";
+    affectedSel.disabled = false;
+    if (modalTitle) modalTitle.textContent = "Create welfare event";
+    if (submitButton) submitButton.textContent = "Create & invoice members";
     if (dateInput) dateInput.value = new Date().toISOString().slice(0, 10);
     if (preview) preview.style.display = "none";
-    loadAll();
+    modal.classList.add("is-open");
+  };
+
+  const setEditMode = (event) => {
+    form.reset();
+    eventIdInput.value = event.id;
+    affectedSel.value = String(event.affected_member_id || "");
+    affectedSel.disabled = true; // Editing the billed member set is not supported.
+    typeSel.value = event.event_type || "";
+    titleInput.value = event.event_title || "";
+    titleInput.dataset.autofilled = "0";
+    descriptionInput.value = event.description || "";
+    dateInput.value = event.event_date
+      ? String(event.event_date).slice(0, 10)
+      : "";
+
+    if (modalTitle) modalTitle.textContent = "Edit welfare event";
+    if (submitButton) submitButton.textContent = "Save event changes";
+    if (preview) preview.style.display = "none";
+    modal.classList.add("is-open");
+  };
+
+  openBtn.addEventListener("click", setCreateMode);
+
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => {
+      modal.classList.remove("is-open");
+    });
+  }
+
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) modal.classList.remove("is-open");
   });
 
-  closeBtn && closeBtn.addEventListener("click", () => modal.classList.remove("is-open"));
-  modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.classList.remove("is-open");
-  });
-
-  /* Live preview of amount + recipient count */
   function updatePreview() {
     const affectedId = parseInt(affectedSel.value, 10);
     const type = typeSel.value;
-    if (!affectedId || !type) { if (preview) preview.style.display = "none"; return; }
 
-    const amount = type === "PRINCIPAL" ? 1200 : 700;
-    const billingCount = members.length - 1;   // exclude affected member
+    if (!affectedId || !type) {
+      if (preview) preview.style.display = "none";
+      return;
+    }
+
+    // Testing fees: PRINCIPAL KSh 2, DEPENDANT KSh 1.
+    const amount = type === "PRINCIPAL" ? 2 : 1;
+    const billingCount = Math.max(0, members.length - 1);
     const total = amount * billingCount;
-
-    const affectedName = affectedSel.options[affectedSel.selectedIndex].textContent;
+    const selectedText =
+      affectedSel.options[affectedSel.selectedIndex].textContent;
 
     if (!titleInput.value || titleInput.dataset.autofilled === "1") {
-      const firstName = affectedName.split(" — ")[0];
-      titleInput.value = `AHEWA Welfare contributions update for ${firstName}`;
+      const memberName = selectedText.split(" — ")[0];
+      titleInput.value =
+        `AHEWA Welfare contributions update for ${memberName}`;
       titleInput.dataset.autofilled = "1";
     }
 
@@ -378,48 +449,103 @@ function setupCreateModal(members, canCreate) {
       preview.innerHTML = `
         <b>Preview:</b> ${billingCount} members billed × ${fmtMoney(amount)} =
         <b>${fmtMoney(total)}</b> expected.
-        <br><small>Affected member (${escapeHtml(affectedName)}) is excluded.</small>
+        <br><small>Affected member (${escapeHtml(selectedText)}) is excluded.</small>
       `;
     }
   }
 
   affectedSel.addEventListener("change", updatePreview);
-  typeSel && typeSel.addEventListener("change", updatePreview);
-  titleInput && titleInput.addEventListener("input", () => {
+  typeSel.addEventListener("change", updatePreview);
+  titleInput.addEventListener("input", () => {
     titleInput.dataset.autofilled = "0";
   });
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const btn = document.getElementById("btn-submit-event");
-    if (btn) { btn.disabled = true; btn.textContent = "Creating…"; }
+  // One delegated handler keeps edit/delete working after the table rerenders.
+  document.addEventListener("click", async (event) => {
+    const editButton = event.target.closest("[data-edit-event]");
+    const deleteButton = event.target.closest("[data-delete-event]");
+
+    if (editButton) {
+      const eventRecord = eventCache.get(editButton.dataset.editEvent);
+      if (eventRecord) setEditMode(eventRecord);
+      return;
+    }
+
+    if (deleteButton) {
+      const eventRecord = eventCache.get(deleteButton.dataset.deleteEvent);
+      if (!eventRecord) return;
+
+      const confirmed = window.confirm(
+        `Delete "${eventRecord.event_title}" and its unpaid invoices? ` +
+        "This cannot be undone. Events with payments cannot be deleted."
+      );
+      if (!confirmed) return;
+
+      deleteButton.disabled = true;
+      try {
+        await authFetch(`/ahewa/events/${encodeURIComponent(eventRecord.id)}`, {
+          method: "DELETE",
+        });
+        if (typeof window.toast === "function") {
+          window.toast("Event deleted.");
+        }
+        await loadAll();
+      } catch (error) {
+        alert("Could not delete event: " + error.message);
+      } finally {
+        deleteButton.disabled = false;
+      }
+    }
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const id = eventIdInput.value;
+    const button = submitButton;
+    button.disabled = true;
+    button.textContent = id ? "Saving…" : "Creating…";
 
     try {
       const payload = {
-        affected_member_id: parseInt(affectedSel.value, 10),
         event_type: typeSel.value,
         event_title: titleInput.value.trim(),
-        description: (document.getElementById("ev-description").value || "").trim() || null,
+        description: descriptionInput.value.trim() || null,
         event_date: dateInput.value,
       };
 
-      const r = await authFetch("/ahewa/events", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
+      let response;
 
-      toast(`Event created — ${r.members_billed} members billed, ${fmtMoney(r.total_expected)} expected.`);
+      if (id) {
+        response = await authFetch(`/ahewa/events/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        payload.affected_member_id = parseInt(affectedSel.value, 10);
+        response = await authFetch("/ahewa/events", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      }
+
       modal.classList.remove("is-open");
+      if (typeof window.toast === "function") {
+        window.toast(id ? "Event updated." : "Event created.");
+      }
       await loadAll();
-    } catch (err) {
-      console.error("[ahewa] create failed:", err);
-      alert("Could not create event: " + err.message);
+      return response;
+    } catch (error) {
+      alert(`Could not ${id ? "update" : "create"} event: ${error.message}`);
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "Create & invoice members"; }
+      button.disabled = false;
+      button.textContent = eventIdInput.value
+        ? "Save event changes"
+        : "Create & invoice members";
+      affectedSel.disabled = false;
     }
   });
 }
-
 /* ============================================================
    MAIN LOAD
    ============================================================ */
@@ -443,7 +569,7 @@ async function loadAll() {
     renderMembers(members, viewAll, myMember);
 
     /* Events ledger stays visible to everyone */
-    renderEvents(events);
+    renderEvents(events, viewAll);
 
     /* Only privileged users can create new events.
        Non-privileged users get the button hidden and no listeners. */

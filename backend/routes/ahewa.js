@@ -23,10 +23,10 @@ function currentMonth() {
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-/* Amount rules: PRINCIPAL = 1200, DEPENDANT = 700 */
+/* Amount rules: PRINCIPAL = 2, DEPENDANT = 1 */
 function amountFor(eventType) {
-  if (eventType === "PRINCIPAL") return 1200;
-  if (eventType === "DEPENDANT") return 700;
+  if (eventType === "PRINCIPAL") return 2;
+  if (eventType === "DEPENDANT") return 1;
   throw new Error("Invalid event type. Must be PRINCIPAL or DEPENDANT.");
 }
 
@@ -409,7 +409,149 @@ router.post("/events", requireAuth, async (req, res, next) => {
     next(err);
   }
 });
+router.patch("/events/:id", requireAuth, async (req, res, next) => {
+  const tx = null;
 
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ error: "Invalid event id." });
+    }
+
+    const { event_type, event_title, description, event_date } = req.body;
+
+    if (!["PRINCIPAL", "DEPENDANT"].includes(event_type)) {
+      return res.status(400).json({ error: "Invalid event type." });
+    }
+    if (!String(event_title || "").trim() || !event_date) {
+      return res.status(400).json({
+        error: "Event title and event date are required.",
+      });
+    }
+
+    const parsedDate = new Date(`${event_date}T00:00:00Z`);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ error: "Invalid event date." });
+    }
+
+    const pool = await getPool();
+    if (!(await requireEventManager(pool, req, res))) return;
+
+    const amount = amountFor(event_type);
+    const transaction = pool.transaction();
+    await transaction.begin();
+
+    try {
+      const eventQuery = await transaction.request()
+        .input("id", id)
+        .query(`
+          SELECT id, is_disbursed
+          FROM AhewaEvents WITH (UPDLOCK, HOLDLOCK)
+          WHERE id = @id
+        `);
+
+      if (!eventQuery.recordset.length) {
+        await transaction.rollback();
+        return res.status(404).json({ error: "Event not found." });
+      }
+
+      if (eventQuery.recordset[0].is_disbursed) {
+        await transaction.rollback();
+        return res.status(400).json({
+          error: "A disbursed event cannot be edited.",
+        });
+      }
+
+      const paidQuery = await transaction.request()
+        .input("id", id)
+        .query(`
+          SELECT TOP 1 c.id
+          FROM AhewaContributions c
+          WHERE c.event_id = @id
+            AND (
+              COALESCE(c.amount_paid, 0) > 0
+              OR c.status = 'paid'
+              OR EXISTS (
+                SELECT 1
+                FROM payments p
+                WHERE p.invoice_id = c.invoice_id
+                  AND p.status = 'verified'
+              )
+            )
+        `);
+
+      if (paidQuery.recordset.length) {
+        await transaction.rollback();
+        return res.status(409).json({
+          error: "This event cannot be edited because a contribution has been paid.",
+        });
+      }
+
+      await transaction.request()
+        .input("id", id)
+        .input("type", event_type)
+        .input("title", String(event_title).trim())
+        .input("description", description || null)
+        .input("amount", amount)
+        .input("eventDate", parsedDate)
+        .query(`
+          UPDATE AhewaEvents
+          SET event_type = @type,
+              event_title = @title,
+              description = @description,
+              contribution_amount = @amount,
+              event_date = @eventDate
+          WHERE id = @id
+        `);
+
+      await transaction.request()
+        .input("id", id)
+        .input("title", String(event_title).trim())
+        .input("amount", amount)
+        .query(`
+          UPDATE i
+          SET notes = @title,
+              amount_due = @amount,
+              amount_paid = 0,
+              status = CASE
+                WHEN i.due_date < CAST(SYSUTCDATETIME() AS date)
+                  THEN 'overdue'
+                ELSE 'unpaid'
+              END,
+              paid_at = NULL
+          FROM invoices i
+          JOIN AhewaContributions c ON c.invoice_id = i.id
+          WHERE c.event_id = @id
+            AND i.type = 'AHEWA_EVENT'
+        `);
+
+      await transaction.request()
+        .input("id", id)
+        .input("amount", amount)
+        .query(`
+          UPDATE AhewaContributions
+          SET amount_due = @amount,
+              amount_paid = 0,
+              status = 'unpaid',
+              paid_at = NULL
+          WHERE event_id = @id
+        `);
+
+      await transaction.commit();
+      return res.json({ ok: true, event_id: id, amount_per_member: amount });
+    } catch (error) {
+      try { await transaction.rollback(); } catch (_) {}
+      throw error;
+    }
+  } catch (error) {
+    if (error.number === 2601 || error.number === 2627) {
+      return res.status(409).json({
+        error: "That event title conflicts with an existing invoice for the same house and month.",
+      });
+    }
+    next(error);
+  }
+});
 /* ============================================================
    DELETE /api/ahewa/events/:id
    AUTHORIZATION: admins or active signatories only.
