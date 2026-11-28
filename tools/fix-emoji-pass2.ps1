@@ -17,7 +17,7 @@ $rules = @(
   # ⌕ search / count icon in notices
   @{ pat = @(0x00E2, 0x0152, 0x2022);         rep = "&#x2315;" },    # ⌕ (adjust if wrong)
   # — em dash, double-corrupted (Ã¢â€)
-  @{ pat = @(0x00C3, 0x00A2, 0x00E2, 0x20AC); rep = "&mdash;" }      # —
+  @{ pat = @(0x00C3, 0x00A2, 0x00E2, 0x20AC); rep = "-" }      # —
 )
 
 $map = @{}

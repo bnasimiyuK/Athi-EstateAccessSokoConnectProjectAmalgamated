@@ -1,40 +1,51 @@
 /* ============================================================
-   admin-house-numbers.js â€” assign {CourtName}-{A|B}{NN}
-   Dropdown-based, with 15 houses per side (A01â€“A15, B01â€“B15).
+   admin-house-numbers.js - assign {CourtName}-{A|B}{NN}
+   Dropdown-based, with 15 houses per side (A01-A15, B01-B15).
    ============================================================ */
 
 const HN_PER_PAGE = 20;
-const HN_HOUSES_PER_SIDE = 15;   // 15 right (A), 15 left (B) = 30 per court
+const HN_HOUSES_PER_SIDE = 15; // 15 on each side = 30 houses per court
 
 const hnState = {
-  page: 1, limit: HN_PER_PAGE, total: 0, totalPages: 1,
-  status: "unassigned", phase: "", courtId: "", q: "",
+  page: 1,
+  limit: HN_PER_PAGE,
+  total: 0,
+  totalPages: 1,
+  status: "unassigned",
+  phase: "",
+  courtId: "",
+  q: "",
 };
 
 let HN_ALL_COURTS = [];
 let HN_FILTERED_COURTS = [];
 let HN_COURT_NAMES = new Map();
-let HN_ASSIGNED = new Map();      // houseNumber â†’ residentId
+let HN_ASSIGNED = new Map(); // houseNumber -> residentId
 
 function escapeHtml(s) {
   return String(s ?? "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
-/* Generate 30 possible house numbers for a court */
+/* Generate 30 possible house numbers for a court. */
 function houseOptionsFor(courtName) {
   const out = [];
+
   for (let i = 1; i <= HN_HOUSES_PER_SIDE; i++) {
     const nn = String(i).padStart(2, "0");
     out.push(`${courtName} A${nn}`);
     out.push(`${courtName} B${nn}`);
   }
+
   return out;
 }
 
 /* ------------------------------------------------------------
-   Load courts + phases
+   Load courts and phases
    ------------------------------------------------------------ */
 async function setupHNFilters() {
   const phaseSel = document.getElementById("filter-phase");
@@ -48,28 +59,33 @@ async function setupHNFilters() {
     return;
   }
 
-  for (const c of HN_ALL_COURTS) HN_COURT_NAMES.set(String(c.id), c.name);
+  for (const court of HN_ALL_COURTS) {
+    HN_COURT_NAMES.set(String(court.id), court.name);
+  }
 
-  const phases = [...new Set(HN_ALL_COURTS.map((c) => String(c.phase)))]
-    .filter(Boolean).sort();
+  const phases = [...new Set(HN_ALL_COURTS.map((court) => String(court.phase)))]
+    .filter(Boolean)
+    .sort();
 
   phaseSel.innerHTML =
     `<option value="">All phases</option>` +
-    phases.map((p) => `<option value="${p}">Phase ${p}</option>`).join("");
-  phaseSel.disabled = false;
+    phases.map((phase) => `<option value="${escapeHtml(phase)}">Phase ${escapeHtml(phase)}</option>`).join("");
 
+  phaseSel.disabled = false;
   HN_FILTERED_COURTS = HN_ALL_COURTS.slice();
+
   renderHNCourtList("");
   enableHNCourtSearch(true);
 
   phaseSel.addEventListener("change", () => {
     const phase = phaseSel.value;
+
     hnState.phase = phase;
     hnState.courtId = "";
     hnState.page = 1;
 
     HN_FILTERED_COURTS = phase
-      ? HN_ALL_COURTS.filter((c) => String(c.phase) === String(phase))
+      ? HN_ALL_COURTS.filter((court) => String(court.phase) === String(phase))
       : HN_ALL_COURTS.slice();
 
     clearHNCourtSelection();
@@ -78,19 +94,24 @@ async function setupHNFilters() {
 }
 
 function enableHNCourtSearch(enabled) {
-  const s = document.getElementById("filter-court-search");
-  if (!s) return;
-  s.disabled = !enabled;
-  s.placeholder = enabled ? "All courts - type to searchâ€¦" : "Select phase firstâ€¦";
+  const search = document.getElementById("filter-court-search");
+  if (!search) return;
+
+  search.disabled = !enabled;
+  search.placeholder = enabled
+    ? "All courts - type to search..."
+    : "Select phase first...";
 }
 
 function clearHNCourtSelection() {
-  const s = document.getElementById("filter-court-search");
-  const h = document.getElementById("filter-court");
-  const l = document.getElementById("filter-court-list");
-  if (s) s.value = "";
-  if (h) h.value = "";
-  if (l) l.style.display = "none";
+  const search = document.getElementById("filter-court-search");
+  const hidden = document.getElementById("filter-court");
+  const list = document.getElementById("filter-court-list");
+
+  if (search) search.value = "";
+  if (hidden) hidden.value = "";
+  if (list) list.style.display = "none";
+
   hnState.courtId = "";
 }
 
@@ -99,38 +120,51 @@ function renderHNCourtList(query) {
   if (!listEl) return;
 
   const q = String(query || "").toLowerCase().trim();
-  const matches = HN_FILTERED_COURTS.filter((c) =>
-    c.name.toLowerCase().includes(q)
+  const matches = HN_FILTERED_COURTS.filter((court) =>
+    court.name.toLowerCase().includes(q)
   );
 
   listEl.innerHTML = "";
+
   if (!matches.length) {
-    listEl.innerHTML = `<div style="padding:10px 12px;color:var(--ink-70);font-size:0.9rem;">No matches</div>`;
+    listEl.innerHTML =
+      `<div style="padding:10px 12px;color:var(--ink-70);font-size:0.9rem;">No matches</div>`;
     listEl.style.display = "block";
     return;
   }
 
-  for (const c of matches) {
+  for (const court of matches) {
     const row = document.createElement("div");
-    row.textContent = c.name;
-    row.style.cssText = "padding:10px 12px;cursor:pointer;font-size:0.95rem;border-bottom:1px solid var(--line);";
-    row.addEventListener("mouseenter", () => (row.style.background = "var(--paper-dim)"));
-    row.addEventListener("mouseleave", () => (row.style.background = ""));
-    row.addEventListener("click", () => selectHNCourt(c));
+    row.textContent = court.name;
+    row.style.cssText =
+      "padding:10px 12px;cursor:pointer;font-size:0.95rem;border-bottom:1px solid var(--line);";
+
+    row.addEventListener("mouseenter", () => {
+      row.style.background = "var(--paper-dim)";
+    });
+    row.addEventListener("mouseleave", () => {
+      row.style.background = "";
+    });
+    row.addEventListener("click", () => selectHNCourt(court));
+
     listEl.appendChild(row);
   }
+
   listEl.style.display = "block";
 }
 
 function selectHNCourt(court) {
   const search = document.getElementById("filter-court-search");
   const hidden = document.getElementById("filter-court");
-  const list   = document.getElementById("filter-court-list");
+  const list = document.getElementById("filter-court-list");
+
   if (hidden) hidden.value = court.id;
   if (search) search.value = court.name;
-  if (list)   list.style.display = "none";
+  if (list) list.style.display = "none";
+
   hnState.courtId = String(court.id);
   hnState.page = 1;
+
   loadHNResidents();
 }
 
@@ -140,10 +174,13 @@ function selectHNCourt(court) {
 async function loadAssigned() {
   try {
     const rows = await Api.getAssignedHouseNumbers();
+
     HN_ASSIGNED = new Map();
-    for (const r of rows) HN_ASSIGNED.set(r.house_number, r.resident_id);
+    for (const row of rows) {
+      HN_ASSIGNED.set(row.house_number, row.resident_id);
+    }
   } catch (err) {
-    console.error("[admin-house-numbers] assigned failed:", err);
+    console.error("[admin-house-numbers] assigned numbers failed:", err);
     HN_ASSIGNED = new Map();
   }
 }
@@ -153,13 +190,14 @@ async function loadAssigned() {
    ------------------------------------------------------------ */
 async function loadHNSummary() {
   try {
-    const s = await Api.getHouseNumberSummary();
-    const a = document.getElementById("tile-assigned");
-    const u = document.getElementById("tile-unassigned");
-    const t = document.getElementById("tile-total");
-    if (a) a.textContent = s.assigned;
-    if (u) u.textContent = s.unassigned;
-    if (t) t.textContent = s.total;
+    const summary = await Api.getHouseNumberSummary();
+    const assigned = document.getElementById("tile-assigned");
+    const unassigned = document.getElementById("tile-unassigned");
+    const total = document.getElementById("tile-total");
+
+    if (assigned) assigned.textContent = summary.assigned;
+    if (unassigned) unassigned.textContent = summary.unassigned;
+    if (total) total.textContent = summary.total;
   } catch (err) {
     console.error("[admin-house-numbers] summary failed:", err);
   }
@@ -173,20 +211,20 @@ function houseSelectHtml(resident) {
   const options = houseOptionsFor(courtName);
   const current = resident.houseNumber || "";
 
-  const opts = options.map((hno) => {
-    const owner = HN_ASSIGNED.get(hno);
+  const opts = options.map((houseNumber) => {
+    const owner = HN_ASSIGNED.get(houseNumber);
     const taken = owner != null && owner !== resident.id;
 
-    const selected = hno === current ? " selected" : "";
-    const disabled = taken && hno !== current ? " disabled" : "";
-    const suffix = taken && hno !== current ? "  (taken)" : "";
+    const selected = houseNumber === current ? " selected" : "";
+    const disabled = taken && houseNumber !== current ? " disabled" : "";
+    const suffix = taken && houseNumber !== current ? " (taken)" : "";
 
-    return `<option value="${escapeHtml(hno)}"${selected}${disabled}>${escapeHtml(hno)}${suffix}</option>`;
+    return `<option value="${escapeHtml(houseNumber)}"${selected}${disabled}>${escapeHtml(houseNumber)}${suffix}</option>`;
   }).join("");
 
   return `
-    <select class="input hn-select" data-id="${resident.id}" style="min-width:220px;">
-      <option value="">â€” select â€”</option>
+    <select class="input hn-select" data-id="${escapeHtml(resident.id)}" style="min-width:220px;">
+      <option value="">- select -</option>
       ${opts}
     </select>
   `;
@@ -198,9 +236,11 @@ function houseSelectHtml(resident) {
 async function loadHNResidents() {
   const wrap = document.getElementById("hn-table-wrap");
   if (!wrap) return;
-  wrap.innerHTML = `<div class="empty-state">Loading residentsâ€¦</div>`;
+
+  wrap.innerHTML = `<div class="empty-state">Loading residents...</div>`;
 
   let result;
+
   try {
     await loadAssigned();
     result = await Api.getHouseNumberResidents({
@@ -211,12 +251,13 @@ async function loadHNResidents() {
       limit: hnState.limit,
     });
   } catch (err) {
-    wrap.innerHTML = `<div class="empty-state" style="color:var(--clay)">Could not load: ${escapeHtml(err.message)}</div>`;
+    wrap.innerHTML =
+      `<div class="empty-state" style="color:var(--clay)">Could not load: ${escapeHtml(err.message)}</div>`;
     return;
   }
 
-  hnState.total      = result.total;
-  hnState.page       = result.page;
+  hnState.total = result.total;
+  hnState.page = result.page;
   hnState.totalPages = result.totalPages;
 
   if (!result.data.length) {
@@ -238,15 +279,15 @@ async function loadHNResidents() {
         </tr>
       </thead>
       <tbody>
-        ${result.data.map((r) => `
-          <tr data-id="${r.id}">
-            <td>${escapeHtml(r.fullName)}</td>
-            <td>${escapeHtml(r.phone)}</td>
-            <td>Phase ${escapeHtml(r.phase)}</td>
-            <td>${escapeHtml(r.courtName)}</td>
-            <td>${houseSelectHtml(r)}</td>
+        ${result.data.map((resident) => `
+          <tr data-id="${escapeHtml(resident.id)}">
+            <td>${escapeHtml(resident.fullName)}</td>
+            <td>${escapeHtml(resident.phone)}</td>
+            <td>Phase ${escapeHtml(resident.phase)}</td>
+            <td>${escapeHtml(resident.courtName)}</td>
+            <td>${houseSelectHtml(resident)}</td>
             <td>
-              <button class="btn btn--accent btn--small" data-save="${r.id}">Save</button>
+              <button class="btn btn--accent btn--small" data-save="${escapeHtml(resident.id)}">Save</button>
             </td>
           </tr>
         `).join("")}
@@ -254,16 +295,17 @@ async function loadHNResidents() {
     </table>
   `;
 
-  wrap.querySelectorAll("[data-save]").forEach((btn) => {
-    btn.addEventListener("click", () => saveHN(btn.dataset.save, btn));
+  wrap.querySelectorAll("[data-save]").forEach((button) => {
+    button.addEventListener("click", () => saveHN(button.dataset.save, button));
   });
 
   renderHNPagination();
 }
 
-async function saveHN(id, btn) {
+async function saveHN(id, button) {
   const select = document.querySelector(`.hn-select[data-id="${id}"]`);
   if (!select) return;
+
   const value = select.value.trim();
 
   if (!value) {
@@ -271,9 +313,9 @@ async function saveHN(id, btn) {
     return;
   }
 
-  const original = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = "Savingâ€¦";
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "Saving...";
 
   try {
     await Api.setResidentHouseNumber(id, value);
@@ -282,8 +324,8 @@ async function saveHN(id, btn) {
     await loadHNResidents();
   } catch (err) {
     toast(err.message || "Could not save.");
-    btn.disabled = false;
-    btn.textContent = original;
+    button.disabled = false;
+    button.textContent = original;
   }
 }
 
@@ -293,11 +335,16 @@ async function saveHN(id, btn) {
 function renderHNPagination() {
   const el = document.getElementById("hn-pagination");
   if (!el) return;
+
   const { page, limit, total, totalPages } = hnState;
-  if (!total) { el.innerHTML = ""; return; }
+
+  if (!total) {
+    el.innerHTML = "";
+    return;
+  }
 
   const startRow = (page - 1) * limit + 1;
-  const endRow   = Math.min(page * limit, total);
+  const endRow = Math.min(page * limit, total);
 
   el.innerHTML = `
     <div class="pagination" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:18px;padding:12px 4px;border-top:1px solid var(--line);">
@@ -305,56 +352,71 @@ function renderHNPagination() {
         Showing <b>${startRow}-${endRow}</b> of <b>${total}</b>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
-        <button class="btn btn--ghost btn--small" data-hn-page="prev" ${page <= 1 ? "disabled" : ""}>Â« Prev</button>
+        <button class="btn btn--ghost btn--small" data-hn-page="prev" ${page <= 1 ? "disabled" : ""}>&lt;&lt; Prev</button>
         <span style="font-size:0.9rem;color:var(--ink-70);padding:0 4px;">Page <b>${page}</b> of <b>${totalPages}</b></span>
-        <button class="btn btn--ghost btn--small" data-hn-page="next" ${page >= totalPages ? "disabled" : ""}>Next Â»</button>
+        <button class="btn btn--ghost btn--small" data-hn-page="next" ${page >= totalPages ? "disabled" : ""}>Next &gt;&gt;</button>
       </div>
     </div>
   `;
 
-  el.querySelectorAll("[data-hn-page]").forEach((b) => {
-    b.addEventListener("click", () => {
-      if (b.dataset.hnPage === "prev" && hnState.page > 1) hnState.page--;
-      if (b.dataset.hnPage === "next" && hnState.page < hnState.totalPages) hnState.page++;
+  el.querySelectorAll("[data-hn-page]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (button.dataset.hnPage === "prev" && hnState.page > 1) {
+        hnState.page--;
+      }
+      if (button.dataset.hnPage === "next" && hnState.page < hnState.totalPages) {
+        hnState.page++;
+      }
+
       loadHNResidents();
     });
   });
 }
 
 /* ------------------------------------------------------------
-   CSV template + upload
+   CSV template and upload
    ------------------------------------------------------------ */
 function downloadCSVTemplate() {
-  const csv = "phone,houseNumber\n+254720689389,Riverside A01\n+254715408527,Riverside B01\n";
+  const csv =
+    "phone,houseNumber\n+254720689389,Riverside A01\n+254715408527,Riverside B01\n";
+
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const url  = URL.createObjectURL(blob);
-  const a    = document.createElement("a");
-  a.href     = url;
-  a.download = "house-numbers-template.csv";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+
+  anchor.href = url;
+  anchor.download = "house-numbers-template.csv";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
   URL.revokeObjectURL(url);
 }
 
 function parseCSV(text) {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const lines = text.split(/\r?\n/).filter((line) => line.trim());
   if (!lines.length) return [];
-  const header = lines.shift().split(",").map((h) => h.trim().toLowerCase());
+
+  const header = lines.shift().split(",").map((value) => value.trim().toLowerCase());
   const phoneIdx = header.indexOf("phone");
-  const hnIdx    = header.indexOf("housenumber");
-  if (phoneIdx === -1 || hnIdx === -1) {
+  const houseNumberIdx = header.indexOf("housenumber");
+
+  if (phoneIdx === -1 || houseNumberIdx === -1) {
     throw new Error("CSV must have 'phone' and 'houseNumber' columns.");
   }
+
   return lines.map((line) => {
-    const cols = line.split(",").map((c) => c.trim());
-    return { phone: cols[phoneIdx] || "", houseNumber: cols[hnIdx] || "" };
+    const columns = line.split(",").map((value) => value.trim());
+    return {
+      phone: columns[phoneIdx] || "",
+      houseNumber: columns[houseNumberIdx] || "",
+    };
   });
 }
 
 async function uploadCSV(file) {
   const text = await file.text();
   let rows;
+
   try {
     rows = parseCSV(text);
   } catch (err) {
@@ -362,20 +424,27 @@ async function uploadCSV(file) {
     return;
   }
 
-  if (!rows.length) { toast("CSV is empty."); return; }
+  if (!rows.length) {
+    toast("CSV is empty.");
+    return;
+  }
+
   if (!confirm(`Upload ${rows.length} row(s)?`)) return;
 
   try {
     const result = await Api.bulkAssignHouseNumbers(rows);
+
     await loadHNSummary();
     await loadHNResidents();
 
     const summary = [
-      `âœ… Assigned: ${result.ok}`,
-      result.notFound.length  ? `âš ï¸ Phone not found: ${result.notFound.length}` : "",
-      result.invalid.length   ? `âŒ Invalid: ${result.invalid.length}`          : "",
-      result.duplicate.length ? `ðŸ” Duplicates: ${result.duplicate.length}`    : "",
-    ].filter(Boolean).join(" Â· ");
+      `Assigned: ${result.ok}`,
+      result.notFound.length ? `Phone not found: ${result.notFound.length}` : "",
+      result.invalid.length ? `Invalid: ${result.invalid.length}` : "",
+      result.duplicate.length ? `Duplicates: ${result.duplicate.length}` : "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
 
     toast(summary);
   } catch (err) {
@@ -388,90 +457,103 @@ async function uploadCSV(file) {
    ------------------------------------------------------------ */
 document.addEventListener("DOMContentLoaded", async () => {
   await window.__apiReady;
-  if (typeof requireRole === "function" &&
-    !requireRole("admin", "super-admin")) return;
+
+  if (
+    typeof requireRole === "function" &&
+    !requireRole("admin", "super-admin")
+  ) {
+    return;
+  }
 
   await setupHNFilters();
   await loadHNSummary();
   await loadHNResidents();
 
-  /* ---------- Search / filter wiring ---------- */
+  /* Search and filter wiring */
 
-  // Form submit (Enter key OR Search button)
-  on("hn-filter", "submit", (e) => {
-    e.preventDefault();
-    const qEl = document.getElementById("filter-q");
-    hnState.q = qEl ? qEl.value.trim() : "";
+  // Form submit (Enter key or Search button).
+  on("hn-filter", "submit", (event) => {
+    event.preventDefault();
+
+    const queryEl = document.getElementById("filter-q");
+    hnState.q = queryEl ? queryEl.value.trim() : "";
     hnState.page = 1;
+
     loadHNResidents();
   });
 
-  // Live search (250ms debounce)
+  // Live search with a 250 ms debounce.
   let hnSearchTimer = null;
-  on("filter-q", "input", (e) => {
+
+  on("filter-q", "input", (event) => {
     clearTimeout(hnSearchTimer);
+
     hnSearchTimer = setTimeout(() => {
-      hnState.q = e.target.value.trim();
+      hnState.q = event.target.value.trim();
       hnState.page = 1;
       loadHNResidents();
     }, 250);
   });
 
-  // Status filter
-  on("filter-status", "change", (e) => {
-    hnState.status = e.target.value;
+  // Status filter.
+  on("filter-status", "change", (event) => {
+    hnState.status = event.target.value;
     hnState.page = 1;
     loadHNResidents();
   });
 
-  // Clear filters
+  // Clear filters.
   on("filter-clear", "click", () => {
-    const qEl = document.getElementById("filter-q");
-    const sEl = document.getElementById("filter-status");
-    const pEl = document.getElementById("filter-phase");
+    const queryEl = document.getElementById("filter-q");
+    const statusEl = document.getElementById("filter-status");
+    const phaseEl = document.getElementById("filter-phase");
 
-    if (qEl) qEl.value = "";
-    if (sEl) sEl.value = "unassigned";
-    if (pEl) pEl.value = "";
+    if (queryEl) queryEl.value = "";
+    if (statusEl) statusEl.value = "unassigned";
+    if (phaseEl) phaseEl.value = "";
 
     clearHNCourtSelection();
     HN_FILTERED_COURTS = HN_ALL_COURTS.slice();
     renderHNCourtList("");
 
-    hnState.status  = "unassigned";
-    hnState.phase   = "";
+    hnState.status = "unassigned";
+    hnState.phase = "";
     hnState.courtId = "";
-    hnState.q       = "";
-    hnState.page    = 1;
+    hnState.q = "";
+    hnState.page = 1;
+
     loadHNResidents();
   });
 
-  // Court search input
-  on("filter-court-search", "input", (e) => {
-    renderHNCourtList(e.target.value);
+  // Court search input.
+  on("filter-court-search", "input", (event) => {
+    renderHNCourtList(event.target.value);
   });
 
-  // Click outside the court search â†’ hide dropdown
-  document.addEventListener("click", (e) => {
-    if (!e.target.closest("#filter-court-search") && !e.target.closest("#filter-court-list")) {
-      const l = document.getElementById("filter-court-list");
-      if (l) l.style.display = "none";
+  // Click outside the court search to hide its dropdown.
+  document.addEventListener("click", (event) => {
+    if (
+      !event.target.closest("#filter-court-search") &&
+      !event.target.closest("#filter-court-list")
+    ) {
+      const list = document.getElementById("filter-court-list");
+      if (list) list.style.display = "none";
     }
   });
 
-  // Download CSV template
+  // Download CSV template.
   on("btn-download-template", "click", downloadCSVTemplate);
 
-  // Upload CSV â€” click the hidden input
+  // Upload CSV by opening the hidden input.
   on("btn-upload-csv", "click", () => {
     const input = document.getElementById("csv-input");
     if (input) input.click();
   });
 
-  // Handle the file change
-  on("csv-input", "change", (e) => {
-    const file = e.target.files[0];
+  // Handle the selected CSV file.
+  on("csv-input", "change", (event) => {
+    const file = event.target.files[0];
     if (file) uploadCSV(file);
-    e.target.value = "";
+    event.target.value = "";
   });
 });

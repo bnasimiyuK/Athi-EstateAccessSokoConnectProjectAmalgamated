@@ -1,5 +1,5 @@
 /* ============================================================
-   admin-invoices.js â€” list, generate, mark overdue,
+   admin-invoices.js - list, generate, mark overdue,
                        per-row actions + bulk select (hybrid)
    ============================================================ */
 
@@ -31,7 +31,7 @@ function statusBadge(status) {
    ------------------------------------------------------------ */
 function renderInvoiceActions(inv) {
   if (inv.status === "paid") {
-    return `<span style="font-size:0.8rem;color:var(--ink-70);">â€”</span>`;
+    return `<span style="font-size:0.8rem;color:var(--ink-70);">-</span>`;
   }
 
   const btns = [];
@@ -212,7 +212,7 @@ async function loadINVInvoices() {
             </td>
             <td><b>${escapeHtml(i.billingMonth)}</b></td>
             <td>${escapeHtml(i.houseNumber)}</td>
-            <td>${escapeHtml(i.residentName || "â€”")}<br><small style="color:var(--ink-70);">${escapeHtml(i.phone || "")}</small></td>
+            <td>${escapeHtml(i.residentName || "-")}<br><small style="color:var(--ink-70);">${escapeHtml(i.phone || "")}</small></td>
             <td>${Number(i.amountDue).toLocaleString()}</td>
             <td>${Number(i.amountPaid).toLocaleString()}</td>
             <td>${Number(i.balance).toLocaleString()}</td>
@@ -260,7 +260,7 @@ function renderINVPagination() {
   el.innerHTML = `
     <div class="pagination" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:18px;padding:12px 4px;border-top:1px solid var(--line);">
       <div style="font-size:0.9rem;color:var(--ink-70);">
-        Showing <b>${startRow}â€“${endRow}</b> of <b>${total}</b>
+        Showing <b>${startRow}&ndash;${endRow}</b> of <b>${total}</b>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
         <button class="btn btn--ghost btn--small" data-inv-page="prev" ${page <= 1 ? "disabled" : ""}>Â« Prev</button>
@@ -324,7 +324,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     try {
       const r = await Api.generateInvoices(month);
-      toast(`âœ… Created: ${r.created} Â· Skipped: ${r.skipped} Â· Eligible: ${r.eligible}`);
+      toast(`âœ… Created: ${r.created} &middot; Skipped: ${r.skipped} &middot; Eligible: ${r.eligible}`);
       await loadINVSummary();
       await loadINVInvoices();
     } catch (err) {

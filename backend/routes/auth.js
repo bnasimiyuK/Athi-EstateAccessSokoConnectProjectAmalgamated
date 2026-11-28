@@ -618,53 +618,106 @@ router.post(
 
 /* ============================================================
    FORGOT / RESET PASSWORD
+
+   - The reset token is emailed in plain form but stored only as a
+     SHA-256 hash, so a database leak does not expose working links.
+   - Each token is tied to ONE account (user_id), so accounts that share
+     an email address cannot be reset by mistake.
+   - Vendors log in with the password stored on their RESIDENT record,
+     so vendors reset through the Residents table.
+   - Requires the user_id column: see sql/password_resets_user_id.sql
    ============================================================ */
 
 const RESET_ROLE_TABLE = {
   resident:      "Residents",
+  vendor:        "Residents",
+  provider:      "Residents",
   admin:         "Admins",
-  "super-admin": "SuperAdmins",
-  vendor:        "Providers",
-  provider:      "Providers",
   security:      "Admins",
+  "super-admin": "SuperAdmins",
 };
+
+const sha256 = (value) =>
+  crypto.createHash("sha256").update(String(value)).digest("hex");
+
+/* Small in-memory limiter: max `max` requests per `windowMs` per key */
+const resetHits = new Map();
+function resetRateLimited(key, max = 5, windowMs = 15 * 60 * 1000) {
+  const now  = Date.now();
+  const hits = (resetHits.get(key) || []).filter((t) => now - t < windowMs);
+  if (hits.length >= max) {
+    resetHits.set(key, hits);
+    return true;
+  }
+  hits.push(now);
+  resetHits.set(key, hits);
+  return false;
+}
+
+/* The link in the email must point at the FRONTEND. Use FRONTEND_URL from
+   .env (e.g. http://localhost:3000 or your public URL). We deliberately do
+   not trust the request's Origin header for this. */
+function frontendBase() {
+  return (process.env.FRONTEND_URL || "http://localhost:3000").replace(/\/+$/, "");
+}
 
 /* ---------- POST /api/auth/forgot-password ---------- */
 router.post("/forgot-password", async (req, res, next) => {
   try {
-    const { email, role } = req.body;
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const role  = String(req.body.role  || "").trim().toLowerCase();
+
     if (!email || !role) {
       return res.status(400).json({ error: "Email and role are required." });
     }
 
-    const table = RESET_ROLE_TABLE[role.toLowerCase()];
+    const table = RESET_ROLE_TABLE[role];
     if (!table) {
       return res.status(400).json({ error: "Unknown role." });
+    }
+
+    if (resetRateLimited("ip:" + req.ip) || resetRateLimited("acct:" + email + "|" + role, 3)) {
+      return res.status(429).json({
+        error: "Too many reset requests. Please wait a few minutes and try again.",
+      });
     }
 
     const pool = await getPool();
 
     const found = await pool.request()
-      .input("email", email.trim().toLowerCase())
+      .input("email", email)
       .query(`SELECT id FROM ${table} WHERE LOWER(email) = @email`);
 
-    if (!found.recordset.length) {
+    /* Same answer whether or not the account exists (no account probing) */
+    if (found.recordset.length === 0) {
+      return res.json({ ok: true });
+    }
+    if (found.recordset.length > 1) {
+      console.warn(`[forgot-password] ${found.recordset.length} ${table} rows share ${email}; no link sent.`);
       return res.json({ ok: true });
     }
 
-    const token = crypto.randomBytes(32).toString("hex");
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    const userId   = found.recordset[0].id;
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const expires  = new Date(Date.now() + 60 * 60 * 1000);
+
+    /* Older unused links for this account stop working */
+    await pool.request()
+      .input("email", email)
+      .input("role",  role)
+      .query(`UPDATE password_resets SET used = 1
+              WHERE LOWER(email) = @email AND role = @role AND used = 0`);
 
     await pool.request()
-      .input("email",  email.trim().toLowerCase())
-      .input("role",   role.toLowerCase())
-      .input("token",  token)
-      .input("exp",    expiresAt)
-      .query(`INSERT INTO password_resets (email, role, token, expires_at)
-              VALUES (@email, @role, @token, @exp)`);
+      .input("email", email)
+      .input("role",  role)
+      .input("token", sha256(rawToken))
+      .input("exp",   expires)
+      .input("uid",   userId)
+      .query(`INSERT INTO password_resets (email, role, token, expires_at, user_id)
+              VALUES (@email, @role, @token, @exp, @uid)`);
 
-    const origin = req.get("origin") || "http://localhost:3000";
-    const link = `${origin}/reset-password.html?token=${token}`;
+    const link = `${frontendBase()}/reset-password.html?token=${rawToken}`;
 
     try {
       await sendMail({
@@ -706,20 +759,23 @@ router.post("/reset-password", async (req, res, next) => {
     if (!token || !password) {
       return res.status(400).json({ error: "Token and password are required." });
     }
-    if (password.length < 8) {
-      return res.status(400).json({ error: "Password must be at least 8 characters." });
+
+    /* Same password rules as registration */
+    const pwCheck = validatePassword(password);
+    if (!pwCheck.valid) {
+      return res.status(400).json({ error: pwCheck.reason });
     }
 
     const pool = await getPool();
 
     const found = await pool.request()
-      .input("token", token)
-      .query(`SELECT id, email, role, expires_at, used
+      .input("token", sha256(token))
+      .query(`SELECT id, role, expires_at, used, user_id
               FROM password_resets
               WHERE token = @token`);
 
     const row = found.recordset[0];
-    if (!row) {
+    if (!row || !row.user_id) {
       return res.status(400).json({ error: "Invalid or expired reset link." });
     }
     if (row.used) {
@@ -732,18 +788,31 @@ router.post("/reset-password", async (req, res, next) => {
     const table = RESET_ROLE_TABLE[row.role];
     if (!table) return res.status(400).json({ error: "Unknown role." });
 
+    /* Claim the link first so it can only be used once (even if clicked twice) */
+    const claim = await pool.request()
+      .input("id", row.id)
+      .query(`UPDATE password_resets SET used = 1 WHERE id = @id AND used = 0`);
+    if (!claim.rowsAffected[0]) {
+      return res.status(400).json({ error: "This reset link has already been used." });
+    }
+
     const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
-    const hashCol = table === "SuperAdmins" ? "passwordHash" : "password_hash";
-
-    await pool.request()
-      .input("email", row.email)
-      .input("hash",  hash)
-      .query(`UPDATE ${table} SET ${hashCol} = @hash WHERE LOWER(email) = @email`);
-
-    await pool.request()
-      .input("id", row.id)
-      .query(`UPDATE password_resets SET used = 1 WHERE id = @id`);
+    if (table === "SuperAdmins") {
+      await pool.request()
+        .input("id",   row.user_id)
+        .input("hash", hash)
+        .query(`UPDATE SuperAdmins SET passwordHash = @hash WHERE id = @id`);
+    } else {
+      await pool.request()
+        .input("id",   row.user_id)
+        .input("hash", hash)
+        .query(`UPDATE ${table}
+                SET password_hash         = @hash,
+                    must_change_password  = 0,
+                    temp_password_expires = NULL
+                WHERE id = @id`);
+    }
 
     res.json({ ok: true });
   } catch (err) {

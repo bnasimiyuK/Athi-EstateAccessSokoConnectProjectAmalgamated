@@ -1,5 +1,5 @@
 /* ============================================================
-   pending.js &mdash; admin approval queue for residents + vendors
+   pending.js - admin approval queue for residents + vendors
    + Prev/Next pagination for both columns
    ============================================================ */
 
@@ -47,12 +47,12 @@ function pendingCard(item, kind) {
   const isResident = kind === "residents";
 
   const contact = isResident
-    ? `<div class="meta"><i class="fas fa-phone"></i> ${item.phone || "&mdash;"}</div>
-       <div class="meta"><i class="fas fa-envelope"></i> ${item.email || "&mdash;"}</div>
-       <div class="meta"><i class="fas fa-map-marker-alt"></i> Phase ${item.phase} Â· ${item.courtName}</div>`
+    ? `<div class="meta"><i class="fas fa-phone"></i> ${item.phone || "-"}</div>
+       <div class="meta"><i class="fas fa-envelope"></i> ${item.email || "-"}</div>
+       <div class="meta"><i class="fas fa-map-marker-alt"></i> Phase ${item.phase} &middot; ${item.courtName}</div>`
     : `<div class="meta"><i class="fas fa-tag"></i> ${categoryLabel(item.category)}</div>
-       <div class="meta"><i class="fas fa-phone"></i> ${item.phone || "&mdash;"}</div>
-       <div class="meta"><i class="fas fa-map-marker-alt"></i> ${item.zone || "&mdash;"}</div>`;
+       <div class="meta"><i class="fas fa-phone"></i> ${item.phone || "-"}</div>
+       <div class="meta"><i class="fas fa-map-marker-alt"></i> ${item.zone || "-"}</div>`;
 
   const label = isResident ? item.fullName : item.name;
 

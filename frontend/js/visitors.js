@@ -41,7 +41,31 @@ function fmtDate(s) {
   const d = new Date(s);
   return d.toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" });
 }
+function hostResidentName(group) {
+  const host =
+    group?.host_resident ??
+    group?.hostResident ??
+    group?.host ??
+    group?.resident ??
+    null;
 
+  const candidates = [
+    group?.host_resident_name,
+    group?.host_name,
+    group?.resident_name,
+    typeof host === "string" ? host : null,
+    host?.full_name,
+    host?.fullName,
+    host?.name,
+    [host?.first_name, host?.last_name].filter(Boolean).join(" "),
+  ];
+
+  const name = candidates.find(
+    (value) => typeof value === "string" && value.trim()
+  );
+
+  return escapeHtml(name?.trim() || "Not available");
+}
 /* ------------------------------------------------------------
    Visitor template
    ------------------------------------------------------------ */
@@ -227,6 +251,7 @@ async function loadVisits() {
           <th>Visit date</th>
           <th>Time</th>
           <th>Purpose</th>
+          <th>Host resident</th>
           <th>Visitors</th>
           <th>Code</th>
           <th>Status</th>
@@ -239,6 +264,7 @@ async function loadVisits() {
             <td>${escapeHtml(fmtDate(g.visit_date))}</td>
             <td>${escapeHtml(g.expected_time_hhmm || "—")}</td>
             <td>${escapeHtml(g.purpose || "—")}</td>
+            <td>${hostResidentName(g)}</td>
             <td>${g.headcount} ${g.headcount === 1 ? "visitor" : "visitors"}</td>
             <td><b style="font-family:monospace;">${escapeHtml(g.access_code || "—")}</b></td>
             <td>${statusBadge(g.status)}</td>
@@ -327,6 +353,7 @@ async function showDetails(id) {
 
     body.innerHTML = `
       <div style="margin-bottom:12px;">
+      <b>Host resident:</b> ${hostResidentName(g)}<br>
         <b>Visit date:</b> ${escapeHtml(fmtDate(g.visit_date))}
         ${g.expected_time_hhmm ? " at " + escapeHtml(g.expected_time_hhmm) : ""}
         <br>

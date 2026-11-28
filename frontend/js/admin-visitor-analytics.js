@@ -1,5 +1,5 @@
 /* ============================================================
-   admin-visitor-analytics.js &mdash; charts + totals
+   admin-visitor-analytics.js - charts + totals
    ============================================================ */
 
 const charts = {};

@@ -178,6 +178,7 @@ window.discoverApiBase = function () {
       console.error("[api] discovery failed:", err);
       _apiBase = `http://${LAN_IP_CANDIDATES[0]}:${BACKEND_PORT}/api`;
     }
+    window.API_BASE = _apiBase;   // compatibility for older pages that read a global API_BASE
     console.log("[api] API_BASE resolved to:", _apiBase);
     console.log("[api] protocol:", window.location.protocol,
                 "| host:", window.location.hostname);
@@ -391,6 +392,13 @@ const Api = {
     }),
 
   me: () => request(`/auth/me`),
+
+  /* Public: ask for a password-reset email (no login needed) */
+  forgotPassword: (payload) =>
+    request(`/auth/forgot-password`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   changePassword: (payload) =>
     request(`/auth/change-password`, {

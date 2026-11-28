@@ -34,7 +34,7 @@ $rules = @(
   @{ pat = @(0x00F0, 0x0178, 0x201D, 0x2018); rep = "&#x1F511;" },  # 🔑
   @{ pat = @(0x00F0, 0x0178, 0x0161, 0x00AB); rep = "&#x1F6AB;" },  # 🚫
   @{ pat = @(0x00F0, 0x0178, 0x203A, 0x00A1); rep = "&#x1F6E1;" },  # 🛡
-  @{ pat = @(0x00E2, 0x20AC, 0x201D);         rep = "&mdash;"  },  # —
+  @{ pat = @(0x00E2, 0x20AC, 0x201D);         rep = "-"  },  # —
   @{ pat = @(0x00E2, 0x20AC, 0x201C);         rep = "&ndash;"  },  # –
   @{ pat = @(0x00E2, 0x20AC, 0x2122);         rep = "&rsquo;"  },  # ’
   @{ pat = @(0x00E2, 0x20AC, 0x02DC);         rep = "&lsquo;"  },  # ‘

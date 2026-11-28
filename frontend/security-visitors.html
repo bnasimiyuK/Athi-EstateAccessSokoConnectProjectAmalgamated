@@ -4,7 +4,7 @@
   <script src="js/access.js"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Security &mdash; Visitors &mdash; Athi Estate Access</title>
+  <title>Security - Visitors - Athi Estate Access</title>
 
   <!-- Font Awesome -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
@@ -89,7 +89,7 @@
 
     <a href="security-visitors.html" data-nav="security-visitors.html" data-roles="security,admin,super-admin" hidden>
       <i class="fas fa-shield-halved" aria-hidden="true"></i>
-      <span>Security &mdash; Visitors</span>
+      <span>Security - Visitors</span>
     </a>
 
     <a href="admin.html" data-nav="admin.html" data-roles="admin,super-admin" hidden>
@@ -134,7 +134,7 @@
 
     <div class="page-head">
       <div class="page-head__text">
-        <h1>Security &mdash; Visitor control</h1>
+        <h1>Security - Visitor control</h1>
         <p>Approve pre-registrations, verify codes at the gate, and monitor traffic.</p>
       </div>
     </div>
@@ -142,19 +142,19 @@
 <section class="stat-section">
   <div class="stat-tiles">
     <button type="button" class="stat-tile stat-tile--warn" id="tile-link-pending" title="View pending security approvals">
-      <div class="stat-tile__value" id="tile-pending">&mdash;</div>
+      <div class="stat-tile__value" id="tile-pending">-</div>
       <div class="stat-tile__label">Pending security approval</div>
     </button>
     <button type="button" class="stat-tile stat-tile--info" id="tile-link-today" title="View today's expected visitors">
-      <div class="stat-tile__value" id="tile-today">&mdash;</div>
+      <div class="stat-tile__value" id="tile-today">-</div>
       <div class="stat-tile__label">Expected today</div>
     </button>
     <button type="button" class="stat-tile stat-tile--ok" id="tile-link-checkedin" title="View visitors currently on-site">
-      <div class="stat-tile__value" id="tile-checked-in">&mdash;</div>
+      <div class="stat-tile__value" id="tile-checked-in">-</div>
       <div class="stat-tile__label">Currently on-site</div>
     </button>
     <button type="button" class="stat-tile stat-tile--info" id="tile-link-completed" title="View visitors who have checked out today">
-      <div class="stat-tile__value" id="tile-completed">&mdash;</div>
+      <div class="stat-tile__value" id="tile-completed">-</div>
       <div class="stat-tile__label">Completed today</div>
     </button>
   </div>
@@ -213,7 +213,7 @@
     <button type="button" id="btn-print-register" class="btn btn--ghost">&#x1F5A8;&#xFE0F; Print register</button>
   </div>
 
-  <!-- Custom-range row &mdash; hidden unless "Custom" is selected -->
+  <!-- Custom-range row - hidden unless "Custom" is selected -->
   <div id="today-custom-range" style="display:none;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px;">
     <label style="font-size:0.85rem;color:var(--ink-70);">From</label>
     <input type="date" id="today-from" class="input" style="min-width:160px;" />
@@ -287,6 +287,8 @@
 <script src="js/main.js?v=11"></script>
   <script src="js/ahewa-nav.js"></script>
 <script src="js/security-visitors.js?v=6"></script>
+<script src="js/export-tools.js"></script>
+<script src="js/table-tools.js?v=1"></script>
 </body>
 </html>
 
