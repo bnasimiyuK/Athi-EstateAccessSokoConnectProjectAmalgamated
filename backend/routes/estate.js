@@ -11,6 +11,7 @@
 
 const express = require("express");
 const router = express.Router();
+const { releaseExpiredUnavailability } = require("../utils/availability");
 
 /* ------------------------------------------------------------
    Load the DB module
@@ -82,6 +83,7 @@ async function queryOne(sql, params = []) {
    GET /api/estate/stats
    ============================================================ */
 router.get("/stats", async (req, res) => {
+  try { await releaseExpiredUnavailability(); } catch (e) { /* counts still work */ }
   const out = {
     totalProviders: 0,
     verifiedProviders: 0,

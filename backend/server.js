@@ -93,6 +93,7 @@ app.use("/api/ahewa",        require("./routes/ahewa"));
 app.use("/api",              discoverRoutes);
 app.use("/api/pooling",      poolingRouter);
 app.use("/api/booking-payments", require("./routes/booking-payments"));
+app.use("/api/assistant", require("./routes/assistant"));
 
 /* ---------- Uploads ---------- */
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));

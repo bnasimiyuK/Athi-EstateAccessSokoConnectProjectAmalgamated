@@ -17,6 +17,7 @@ const express = require("express");
 const router = express.Router();
 const { getPool } = require("../db");
 const { requireAuth } = require("../middleware/auth");
+const { releaseExpiredUnavailability } = require("../utils/availability");
 
 /* ------------------------------------------------------------
    Helpers
@@ -244,6 +245,7 @@ function applyProviderFilters(request, {
    ============================================================ */
 router.get("/", async (req, res, next) => {
   try {
+    await releaseExpiredUnavailability();   // anyone whose time is up becomes available again
     const pool = await getPool();
     const filters = req.query;
     const orderBy = resolveOrderBy(filters.sort);
@@ -322,6 +324,7 @@ router.get("/mine", requireAuth, async (req, res, next) => {
     const residentId = req.user?.id ?? req.user?.residentId ?? req.user?.userId;
     if (!residentId) return res.status(401).json({ error: "Not authenticated." });
 
+    await releaseExpiredUnavailability();
     const pool = await getPool();
     const result = await pool.request()
       .input("rid", residentId)
@@ -403,6 +406,7 @@ router.get("/:id", async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ error: "Invalid provider id" });
 
+    await releaseExpiredUnavailability();
     const pool = await getPool();
     const result = await pool.request()
       .input("id", id)
@@ -651,6 +655,11 @@ router.patch("/:id", requireAuth, async (req, res, next) => {
         request.input(col, val);
         sets.push(`${col} = @${col}`);
       }
+    }
+
+    // Switching back to available by hand also clears any old "unavailable until" time
+    if (req.body.isAvailable && req.body.unavailableUntil === undefined) {
+      sets.push("unavailable_until = NULL");
     }
 
     let primaryServicesString = null;
