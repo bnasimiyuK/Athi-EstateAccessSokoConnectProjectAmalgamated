@@ -8,6 +8,126 @@
   <link rel="stylesheet" href="css/styles.css">
   <link rel="icon" href="data:,"> 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
+  <style>
+    /* Inline styles for the new password suggestion popup to ensure it works immediately */
+    .password-wrapper {
+      position: relative;
+      display: flex;
+      align-items: center;
+      width: 100%;
+    }
+    .password-wrapper input {
+      flex: 1;
+      padding-right: 40px; /* space for eye icon */
+    }
+    .password-toggle-btn {
+      position: absolute;
+      right: 10px;
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      color: var(--ink-70, #6b7280);
+      padding: 4px;
+    }
+    .password-suggestion-popup {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      margin-top: 8px;
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+      padding: 16px;
+      width: 100%;
+      max-width: 320px;
+      z-index: 50;
+      display: none; /* Hidden by default */
+      font-family: sans-serif;
+    }
+    /* Show popup when hovering over the wrapper */
+    .password-wrapper:hover .password-suggestion-popup,
+    .password-suggestion-popup:hover {
+      display: block;
+    }
+    .password-suggestion-popup p {
+      margin: 0 0 12px 0;
+      font-size: 0.85rem;
+      color: #4b5563;
+      line-height: 1.4;
+    }
+    .password-suggestion-popup .popup-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+    .password-suggestion-popup .btn-popup {
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      border-radius: 4px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      font-weight: 500;
+    }
+    .password-suggestion-popup .btn-choose {
+      background: #fff;
+      border-color: #d1d5db;
+      color: #374151;
+    }
+    .password-suggestion-popup .btn-use {
+      background: #2563eb;
+      color: #fff;
+    }
+  
+    /* ===== Two-column signup layout: details on the left, registration payment on the right ===== */
+    .main--signup .register-container--wide { max-width: 1180px; width: 100%; margin-left: auto; margin-right: auto; }
+    .main--signup .register-header { margin-bottom: 14px; }
+    .main--signup .register-header h1 { font-size: 1.6rem; margin: 6px 0; }
+    .signup-two-col {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 20px 32px;
+      align-items: start;
+    }
+    .signup-two-col_left,
+    .signup-two-col_right { min-width: 0; }
+    .signup-two-col_right { position: sticky; top: 76px; }
+    .signup-two-col_actions {
+      grid-column: 1 / -1;
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .signup-two-col .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px 16px;
+    }
+    .signup-two-col .form-grid .full-width { grid-column: 1 / -1; }
+    .signup-two-col .input-group { margin: 0; }
+    .signup-two-col .checkbox-group { margin-top: 14px; }
+    .payment-fieldset { margin: 0; padding: 14px 16px; }
+    .payment-fieldset .pay-hint,
+    .payment-fieldset .stk-box_hint,
+    .payment-fieldset .manual-pay-hint,
+    .payment-fieldset .pay-row_note { font-size: 0.85rem; line-height: 1.4; margin: 6px 0; }
+    .payment-fieldset .stk-box_phone { width: 100%; box-sizing: border-box; }
+    .payment-fieldset .stk-box_buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .payment-fieldset .stk-box_buttons .btn { flex: 1 1 160px; }
+    .payment-fieldset .pay-row { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; }
+    .payment-fieldset .pay-row_body { flex: 1; min-width: 0; }
+    .payment-fieldset .pay-row_inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .payment-fieldset .pay-row_inputs[hidden] { display: none; }
+    .payment-fieldset .pay-row_inputs .input { width: 100%; box-sizing: border-box; }
+    @media (max-width: 960px) {
+      .signup-two-col { grid-template-columns: 1fr; }
+      .signup-two-col_right { position: static; }
+    }
+    @media (max-width: 520px) {
+      .signup-two-col .form-grid,
+      .payment-fieldset .pay-row_inputs { grid-template-columns: 1fr; }
+    }
+  </style>
 </head>
 <body class="discover-body has-sidebar">
 
@@ -32,52 +152,42 @@
       <i class="fas fa-circle-info" aria-hidden="true"></i>
       <span>About AHE</span>
     </a>
-
     <a href="index.html" data-nav="index.html">
       <i class="fas fa-compass" aria-hidden="true"></i>
       <span>Discover</span>
     </a>
-
     <a href="register.html" data-nav="register.html" data-roles="resident,admin,super-admin" hidden>
       <i class="fas fa-user-plus" aria-hidden="true"></i>
       <span>Become a Provider</span>
     </a>
-
     <a href="dashboard.html" data-nav="dashboard.html" data-roles="resident,vendor,admin,super-admin" hidden>
       <i class="fas fa-calendar-check" aria-hidden="true"></i>
       <span>My Bookings</span>
     </a>
-
     <a href="provider-profile.html" data-nav="provider-profile.html" data-roles="vendor,provider,admin,super-admin" hidden>
       <i class="fas fa-store" aria-hidden="true"></i>
       <span>My Profile</span>
     </a>
-
     <a href="visitors.html" data-nav="visitors.html" data-roles="resident,admin,super-admin" hidden>
       <i class="fas fa-user-friends" aria-hidden="true"></i>
       <span>My Visitors</span>
     </a>
-
     <a href="billing.html" data-nav="billing.html" data-roles="resident,admin,super-admin" hidden>
       <i class="fas fa-file-invoice-dollar" aria-hidden="true"></i>
       <span>My Billing &amp; Payments</span>
     </a>
-
     <a href="notices.html" data-nav="notices.html">
       <i class="fas fa-bullhorn" aria-hidden="true"></i>
       <span>Estate Notice Board</span>
     </a>
-
     <a href="security-visitors.html" data-nav="security-visitors.html" data-roles="security,admin,super-admin" hidden>
       <i class="fas fa-shield-halved" aria-hidden="true"></i>
       <span>Security - Visitors</span>
     </a>
-
     <a href="admin.html" data-nav="admin.html" data-roles="admin,super-admin" hidden>
       <i class="fas fa-user-shield" aria-hidden="true"></i>
       <span>Admin</span>
     </a>
-
     <a href="super-admin.html" data-nav="super-admin.html" data-roles="super-admin" hidden>
       <i class="fas fa-crown" aria-hidden="true"></i>
       <span>Super Admin</span>
@@ -147,17 +257,41 @@
               <input type="tel" id="phone" name="phone" placeholder="07XX XXX XXX" autocomplete="tel" required>
             </div>
 
-            <div class="input-group">
+            <!-- PASSWORD SECTION WITH HOVER POPUP -->
+            <div class="input-group password-group">
               <label for="password"><i class="fas fa-lock"></i> Password</label>
-              <input type="password" id="password" name="password" placeholder="Create a password" autocomplete="new-password" required>
+              
+              <div class="password-wrapper" id="passwordWrapper">
+                <input type="password" id="password" name="password" placeholder="Create a password" autocomplete="new-password" required>
+                
+                <button type="button" id="togglePassword" class="password-toggle-btn" title="Show/Hide Password">
+                  <i class="fas fa-eye"></i>
+                </button>
+
+                <!-- The Hover Popup -->
+                <div class="password-suggestion-popup" id="passwordSuggestionPopup">
+                  <p>🔐 Google Password Manager created a strong password for this website.</p>
+                  <p style="font-size: 0.75rem; color: #9ca3af; margin-bottom: 12px;">You won't need to remember this password. It will be saved to your manager.</p>
+                  <div class="popup-actions">
+                    <button type="button" class="btn-popup btn-choose" id="btnChooseOwn">Choose your own</button>
+                    <button type="button" class="btn-popup btn-use" id="btnUseStrong">Use strong password</button>
+                  </div>
+                </div>
+              </div>
+              
               <div class="password-hint">
                 Min 8 characters &middot; at least 1 uppercase, 1 lowercase, 1 number
               </div>
             </div>
 
-            <div class="input-group">
+            <div class="input-group password-group">
               <label for="confirmPassword"><i class="fas fa-check-circle"></i> Confirm password</label>
-              <input type="password" id="confirmPassword" name="confirmPassword" placeholder="Re-enter password" autocomplete="new-password" required>
+              <div class="password-wrapper">
+                <input type="password" id="confirmPassword" name="confirmPassword" placeholder="Re-enter password" autocomplete="new-password" required>
+                <button type="button" id="toggleConfirmPassword" class="password-toggle-btn" title="Show/Hide Password">
+                  <i class="fas fa-eye"></i>
+                </button>
+              </div>
             </div>
 
             <div class="input-group">
@@ -322,6 +456,6 @@
 <script src="js/residents.js"></script>
 <script src="js/social-auth.js"></script>
 <script src="js/table-tools.js?v=1"></script>
+<script src="js/assistant.js"></script>
 </body>
 </html>
-

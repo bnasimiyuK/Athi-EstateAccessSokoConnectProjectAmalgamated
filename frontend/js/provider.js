@@ -118,15 +118,19 @@ function priceText(p) {
 }
 
 /* ---------------- render states ---------------- */
+function getRoot() {
+  return document.getElementById("provider-root");
+}
+
 function renderLoading() {
-  const root = document.getElementById("provider-root");
+  const root = getRoot();
   if (!root) return;
   root.innerHTML =
     `<div class="empty-state" style="margin-top:40px;">Loading provider…</div>`;
 }
 
 function renderError(msg) {
-  const root = document.getElementById("provider-root");
+  const root = getRoot();
   if (!root) return;
   root.innerHTML = `
     <div class="empty-state" style="margin-top:40px;">
@@ -136,7 +140,7 @@ function renderError(msg) {
 }
 
 /* ============================================================
-   TOPBAR
+   TOPBAR (kept for optional use)
    ============================================================ */
 function topbarHtml(p) {
   const parts = [];
@@ -607,7 +611,8 @@ function wireOwnPanel(p) {
 
   if (toggleBtn) {
     toggleBtn.addEventListener("click", async () => {
-      const newVal = p.isAvailable !== false;
+      // FIX: flip the current state. Currently unavailable -> become available.
+      const newVal = p.isAvailable === false;
       toggleBtn.disabled = true;
       const old = toggleBtn.textContent;
       toggleBtn.textContent = "Updating…";
@@ -855,7 +860,7 @@ function applyAvailableUI(provider) {
 }
 
 /* ============================================================
-   GATE PILL
+   GATE PILL (only runs if the pill exists on the page)
    ============================================================ */
 async function renderGatePill() {
   const pill = document.getElementById("gate-clearance-pill");
@@ -925,7 +930,7 @@ function setupGateRulesModalOnProviderPage() {
    MAIN
    ============================================================ */
 async function initProviderPage() {
-  const root = document.getElementById("provider-root");
+  const root = getRoot();
   if (!root) {
     console.warn("[provider] #provider-root not found in DOM");
     return;
@@ -973,6 +978,9 @@ async function initProviderPage() {
       </div>`;
 
     wireOwnPanel(provider);
+    if (provider.isAvailable === false && provider.unavailableUntil) {
+      startBusyTicker(provider);
+    }
     return;
   }
 
@@ -994,9 +1002,6 @@ async function initProviderPage() {
   }
 
   if (!provider) return renderError("Provider not found.");
-
-  /* Dev-only sanity log — verify offerings are arriving */
-  console.debug("[provider] public view offerings:", provider.offerings);
 
   root.innerHTML = `
     ${headerHtml(provider, false)}

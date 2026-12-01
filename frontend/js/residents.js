@@ -12,6 +12,48 @@ let selectedCourtId   = "";
 let FEES = { AHE: 1, AHEWA: 1 };
 
 /* ------------------------------------------------------------
+   Password Generation & Visibility Helpers
+   ------------------------------------------------------------ */
+function generateStrongPassword() {
+  const length = 16;
+  const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+~`|}{[]:;?><,./-=";
+  let password = "";
+  
+  // Ensure at least one of each required type
+  password += "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(Math.random() * 26)]; // Uppercase
+  password += "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)]; // Lowercase
+  password += "0123456789"[Math.floor(Math.random() * 10)]; // Number
+  password += "!@#$%^&*()_+~`|}{[]:;?><,./-="[Math.floor(Math.random() * 30)]; // Special char
+  
+  // Fill the rest
+  for (let i = password.length; i < length; i++) {
+    password += charset[Math.floor(Math.random() * charset.length)];
+  }
+  
+  // Shuffle the password
+  password = password.split('').sort(() => 0.5 - Math.random()).join('');
+  
+  return password;
+}
+
+function togglePasswordVisibility(inputId, btnId) {
+  const input = document.getElementById(inputId);
+  const btn = document.getElementById(btnId);
+  if (!input || !btn) return;
+  
+  const icon = btn.querySelector('i');
+  if (input.type === 'password') {
+    input.type = 'text';
+    icon.classList.remove('fa-eye');
+    icon.classList.add('fa-eye-slash');
+  } else {
+    input.type = 'password';
+    icon.classList.remove('fa-eye-slash');
+    icon.classList.add('fa-eye');
+  }
+}
+
+/* ------------------------------------------------------------
    Google signup prefill.
    Runs when residents.html is loaded with either:
      #googleProfile=<urlencoded JSON>   → prefill form
@@ -425,8 +467,7 @@ async function handleSubmit(e) {
       mpesaReceipt: d.ahewaReceipt, mpesaPhone: d.ahewaPhone || null,
     });
   }
-  const d = check.data;
-
+ 
   const payload = {
     fullName: d.fullName,
     phone:    d.phone,
@@ -556,4 +597,67 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (stkPhoneEl) stkPhoneEl.value = "";
     if (stkStatusEl) { stkStatusEl.hidden = true; stkStatusEl.innerHTML = ""; }
   });
+
+  /* ------------------------------------------------------------
+     New: Hover Popup Logic & Visibility Toggles
+     ------------------------------------------------------------ */
+  const pwInput = document.getElementById("password");
+  const cpwInput = document.getElementById("confirmPassword");
+  const togglePwBtn = document.getElementById("togglePassword");
+  const toggleCpwBtn = document.getElementById("toggleConfirmPassword");
+  
+  const popup = document.getElementById("passwordSuggestionPopup");
+  const btnChooseOwn = document.getElementById("btnChooseOwn");
+  const btnUseStrong = document.getElementById("btnUseStrong");
+
+  // Handle "Use strong password" click
+  if (btnUseStrong && pwInput && cpwInput) {
+    btnUseStrong.addEventListener("click", (e) => {
+      e.preventDefault();
+      const strongPw = generateStrongPassword();
+      pwInput.value = strongPw;
+      cpwInput.value = strongPw;
+      
+      // Briefly show the password so the user sees what was generated
+      pwInput.type = "text";
+      cpwInput.type = "text";
+      const pwIcon = togglePwBtn?.querySelector("i");
+      const cpwIcon = toggleCpwBtn?.querySelector("i");
+      if (pwIcon) { pwIcon.classList.remove("fa-eye"); pwIcon.classList.add("fa-eye-slash"); }
+      if (cpwIcon) { cpwIcon.classList.remove("fa-eye"); cpwIcon.classList.add("fa-eye-slash"); }
+      
+      // Hide popup manually after selection
+      if (popup) popup.style.display = "none";
+
+      setTimeout(() => {
+        if (pwInput.type === "text") {
+          pwInput.type = "password";
+          cpwInput.type = "password";
+          if (pwIcon) { pwIcon.classList.remove("fa-eye-slash"); pwIcon.classList.add("fa-eye"); }
+          if (cpwIcon) { cpwIcon.classList.remove("fa-eye-slash"); cpwIcon.classList.add("fa-eye"); }
+        }
+      }, 3000);
+      toast("Strong password generated! Save it somewhere safe.");
+    });
+  }
+
+  // Handle "Choose your own" click
+  if (btnChooseOwn && popup) {
+    btnChooseOwn.addEventListener("click", (e) => {
+      e.preventDefault();
+      popup.style.display = "none";
+      pwInput.focus();
+    });
+  }
+
+  // Visibility toggle listeners
+  if (togglePwBtn && pwInput) {
+    togglePwBtn.addEventListener("click", () => togglePasswordVisibility("password", "togglePassword"));
+  }
+  if (toggleCpwBtn && cpwInput) {
+    toggleCpwBtn.addEventListener("click", () => togglePasswordVisibility("confirmPassword", "toggleConfirmPassword"));
+  }
+
+  // Check for Google Signup hash on load
+  handleGoogleSignupReturn();
 });

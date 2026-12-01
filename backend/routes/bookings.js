@@ -574,5 +574,75 @@ router.patch("/:id", requireAuth, async (req, res, next) => {
     return next(error);
   }
 });
+router.get("/:id/receipt", requireAuth, async (req, res, next) => {
+  try {
+    const bookingId = Number.parseInt(req.params.id, 10);
+
+    if (!Number.isInteger(bookingId) || bookingId <= 0) {
+      return res.status(400).json({ error: "Invalid booking ID." });
+    }
+
+    const pool = await getPool();
+    const r = await pool
+      .request()
+      .input("id", bookingId)
+      .query(`
+        SELECT
+          b.id,
+          b.job_date,
+          b.created_at,
+          b.status,
+          b.service,
+          b.notes,
+          b.amount,
+          b.payment_status,
+          b.mpesa_receipt,
+          b.paid_at,
+          b.reviewed,
+          b.review_rating,
+          resident.name AS resident_name,
+          resident.phone AS resident_phone,
+          provider.name AS provider_name,
+          provider.phone AS provider_phone,
+          provider.address AS provider_address
+        FROM Bookings b
+        LEFT JOIN Residents resident ON resident.id = b.resident_id
+        LEFT JOIN Providers provider ON provider.id = b.provider_id
+        WHERE b.id = @id
+      `);
+
+    const receipt = r.recordset[0];
+    if (!receipt) {
+      return res.status(404).json({ error: "Booking not found." });
+    }
+
+    const user = req.user;
+    const isOwner =
+      Number(user.id) === Number(receipt.resident_id) ||
+      Number(user.id) === Number(receipt.provider_id);
+
+    if (
+      user.role !== "admin" &&
+      user.role !== "super-admin" &&
+      !isOwner
+    ) {
+      return res.status(403).json({ error: "Access denied." });
+    }
+
+    if (
+      receipt.status !== "completed" ||
+      receipt.payment_status !== "paid" ||
+      !receipt.mpesa_receipt
+    ) {
+      return res.status(409).json({
+        error: "A receipt is available only after verified payment.",
+      });
+    }
+
+    res.json(receipt);
+  } catch (err) {
+    next(err);
+  }
+});
 
 module.exports = router;

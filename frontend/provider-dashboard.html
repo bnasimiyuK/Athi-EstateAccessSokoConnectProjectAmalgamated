@@ -1,15 +1,168 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="js/access.js"></script>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>My incoming bookings - AthiEstateAccessSokoConnectProjectAmalgamated</title>
-<link rel="stylesheet" href="css/styles.css" />
-<link rel="icon" href="data:,"> 
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Provider Dashboard — Athi Soko Connect</title>
+  <link rel="stylesheet" href="css/styles.css" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
+  <link rel="icon" href="data:," />
+
+  <style>
+    /* Tokens: your site variables when present, fallbacks otherwise */
+    .vendor-dashboard {
+      --d-ink:     var(--ink, #16233f);
+      --d-ink-70:  var(--ink-70, #4b5670);
+      --d-ink-40:  var(--ink-40, #8a93a6);
+      --d-line:    var(--line, #e4e0d6);
+      --d-paper:   var(--paper-dim, #f1eee6);
+      --d-ochre:   var(--ochre, #c8862a);
+      --d-ochre-d: var(--ochre-dark, #a86c1c);
+      --d-teal:    var(--teal, #1b6b5a);
+      --d-teal-t:  var(--teal-tint, #e3f1ed);
+      --d-amber-t: var(--amber-tint, #fdf1da);
+      --d-clay:    var(--clay, #b4452f);
+      --d-clay-t:  var(--clay-tint, #fbe9e4);
+      --d-blue:    #2f4a8a;
+      --d-blue-t:  #e6ecfa;
+
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 40px 20px 64px;
+    }
+
+    /* ---------- Header ---------- */
+    .page-header { margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--d-line); }
+    .page-header h1 {
+      font-family: var(--font-display, inherit);
+      font-size: clamp(1.7rem, 3.4vw, 2.3rem);
+      color: var(--d-ink); margin: 0 0 4px; line-height: 1.15;
+    }
+    .page-header p { color: var(--d-ink-70); font-size: .85rem; margin: 0; max-width: 720px; line-height: 1.5; }
+
+    /* ---------- Filter panel ---------- */
+    .filter-panel {
+      border: 1px solid var(--d-line); border-radius: 12px; padding: 14px 16px;
+      background: #fff; display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px;
+    }
+    .fp-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+    .fp-field {
+      display: flex; flex-direction: column; gap: 6px; flex: 1 1 150px; min-width: 0;
+      font-size: .7rem; font-weight: 700; color: var(--d-ink);
+    }
+    .fp-grow { flex: 2 1 260px; }
+    .fp-narrow { flex: 0 1 140px; }
+    .fp-field input, .fp-field select {
+      width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; font: inherit; font-weight: 400;
+      font-size: .82rem; color: var(--d-ink); background: #fff; border: 1px solid var(--d-line); border-radius: 8px;
+    }
+    .fp-row:last-child .fp-field { flex: 0 1 250px; }
+    .fp-clear { height: 32px; margin-bottom: 2px; }
+    .filter-panel input:focus, .filter-panel select:focus,
+    .tc-tools input:focus, .tc-tools select:focus { outline: 2px solid var(--d-ochre); outline-offset: 1px; }
+
+    .export-bar { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 10px; }
+    .export-bar .btn i { margin-right: 6px; }
+
+    /* ---------- Table card ---------- */
+    .table-card { border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-paper); overflow: hidden; }
+    .tc-tools { display: flex; gap: 8px; padding: 10px 10px 8px; }
+    .tc-search {
+      flex: 1; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--d-line);
+      border-radius: 6px; font: inherit; font-size: .78rem; background: #fff; color: var(--d-ink);
+    }
+    .tc-size {
+      height: 30px; padding: 0 8px; border: 1px solid var(--d-line); border-radius: 6px;
+      font: inherit; font-size: .75rem; background: #fff; color: var(--d-ink);
+    }
+
+    .az { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px 10px; }
+    .az button {
+      min-width: 24px; height: 24px; padding: 0 6px; border: 1px solid var(--d-line); border-radius: 4px;
+      background: #fff; font: inherit; font-size: .68rem; font-weight: 600; color: #a3a9b6; cursor: pointer;
+    }
+    .az button.has { color: var(--d-ink); }
+    .az button:hover { border-color: var(--d-ochre); }
+    .az button.is-active { background: var(--d-ink); border-color: var(--d-ink); color: #fff; }
+
+    .table-wrap { background: #fff; overflow-x: auto; }
+    .bk-table { width: 100%; border-collapse: collapse; font-size: .78rem; color: var(--d-ink); }
+    .bk-table thead th {
+      background: var(--d-paper); text-align: left; padding: 12px 16px; font-size: .62rem;
+      letter-spacing: .08em; text-transform: uppercase; color: var(--d-ink-70); font-weight: 700; white-space: nowrap;
+      border-top: 1px solid var(--d-line); border-bottom: 1px solid var(--d-line);
+    }
+    .bk-table td { padding: 14px 16px; border-bottom: 1px solid var(--d-line); vertical-align: middle; }
+    .bk-table tbody tr:last-child td { border-bottom: 0; }
+    .bk-table tbody tr:hover td { background: #fcfbf8; }
+    .bk-table td b { font-weight: 700; }
+    .bk-table .sub {
+      display: block; margin-top: 2px; font-size: .68rem; color: var(--d-ink-40);
+      max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .col-action { text-align: right; width: 150px; }
+    td.col-action { display: table-cell; }
+    td.col-action .btn { display: block; width: 100%; max-width: 140px; margin: 0 0 6px auto; text-align: center; }
+    td.col-action .btn:last-child { margin-bottom: 0; }
+    .muted { color: var(--d-ink-40); font-size: .72rem; }
+    .stars { color: #c9971c; letter-spacing: 1px; }
+
+    .pill {
+      display: inline-block; padding: 3px 8px; font-size: .6rem; font-weight: 700; letter-spacing: .05em;
+      text-transform: uppercase; border: 1px solid; border-radius: 4px; white-space: nowrap;
+    }
+    .pill--requested   { background: var(--d-amber-t); color: var(--d-ochre-d); border-color: #ecc98c; }
+    .pill--confirmed   { background: var(--d-blue-t);  color: var(--d-blue);    border-color: #b9c8ee; }
+    .pill--in_progress { background: #efe9fb;          color: #5b3fa0;          border-color: #cfc2ee; }
+    .pill--completed   { background: var(--d-teal-t);  color: var(--d-teal);    border-color: #9ccbbd; }
+    .pill--cancelled   { background: var(--d-clay-t);  color: var(--d-clay);    border-color: #eab5a8; }
+
+    .pay { font-size: .64rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+    .pay--none { color: var(--d-ink-40); font-weight: 400; }
+    .pay--pending { color: var(--d-ochre-d); }
+
+    .empty-row td { text-align: center; padding: 44px 16px; color: var(--d-ink-70); }
+    .empty-state {
+      text-align: center; padding: 56px 20px; background: #fff; border: 1px dashed var(--d-line);
+      border-radius: 12px; color: var(--d-ink-70);
+    }
+
+    .tc-foot {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+      padding: 10px 14px; background: #fff; border-top: 1px solid var(--d-line);
+      font-size: .75rem; color: var(--d-ink-70);
+    }
+    .pager-nav { display: flex; gap: 4px; align-items: center; }
+    .pager-nav button {
+      min-width: 30px; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--d-line);
+      background: #fff; font: inherit; font-size: .75rem; font-weight: 600; color: var(--d-ink); cursor: pointer;
+    }
+    .pager-nav button:hover:not(:disabled):not(.is-active) { border-color: var(--d-ochre); }
+    .pager-nav button.is-active { background: var(--d-ink); border-color: var(--d-ink); color: #fff; }
+    .pager-nav button:disabled { opacity: .4; cursor: default; }
+    .pager-nav .gap { color: var(--d-ink-40); padding: 0 2px; }
+
+    /* ---------- Phones: table rows become stacked cards ---------- */
+    @media (max-width: 760px) {
+      .bk-table thead { display: none; }
+      .bk-table, .bk-table tbody, .bk-table tr, .bk-table td { display: block; width: 100%; box-sizing: border-box; }
+      .bk-table tr { border-bottom: 8px solid var(--d-paper); padding: 6px 0; }
+      .bk-table td { border: 0; padding: 8px 16px; display: flex; justify-content: space-between; gap: 16px; text-align: right; }
+      .bk-table td::before {
+        content: attr(data-label); font-size: .62rem; text-transform: uppercase; letter-spacing: .08em;
+        font-weight: 700; color: var(--d-ink-40); text-align: left; flex: 0 0 76px; padding-top: 2px;
+      }
+      .bk-table td .sub { max-width: none; white-space: normal; }
+      .col-action, td.col-action { width: 100%; }
+      td.col-action { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+      td.col-action .btn { margin: 0; max-width: none; width: auto; flex: 1 1 120px; }
+      .empty-row td { display: block; text-align: center; }
+      .empty-row td::before { content: none; }
+      .tc-foot { justify-content: center; }
+    }
+  </style>
 </head>
-<body class="discover-body has-sidebar" data-requires="auth vendor">
+<body class="discover-body has-sidebar">
 
 <!-- ============================================================
      SIDEBAR
@@ -28,91 +181,23 @@
   </a>
 
   <nav class="side-rail__nav" aria-label="Main">
-    <a href="about.html" data-nav="about.html">
-      <i class="fas fa-circle-info" aria-hidden="true"></i>
-      <span>About AHE</span>
-    </a>
-
-    <a href="index.html" data-nav="index.html">
-      <i class="fas fa-compass" aria-hidden="true"></i>
-      <span>Discover</span>
-    </a>
-
-    <a href="register.html" data-nav="register.html" data-roles="resident,admin,super-admin" hidden>
-      <i class="fas fa-user-plus" aria-hidden="true"></i>
-      <span>Become a Provider</span>
-    </a>
-
-    <a href="dashboard.html" data-nav="dashboard.html" data-roles="resident,vendor,admin,super-admin" hidden>
-      <i class="fas fa-calendar-check" aria-hidden="true"></i>
-      <span>My Bookings</span>
-    </a>
-
-    <a href="provider-profile.html" data-nav="provider-profile.html" data-roles="vendor,provider,admin,super-admin" hidden>
-      <i class="fas fa-store" aria-hidden="true"></i>
-      <span>My Profile</span>
-    </a>
-    <a href="visitors.html" data-nav="visitors.html" data-roles="resident,admin,super-admin" hidden>
-      <i class="fas fa-user-friends" aria-hidden="true"></i>
-      <span>My Visitors</span>
-    </a>
-
-    <a href="billing.html" data-nav="billing.html" data-roles="resident,admin,super-admin" hidden>
-      <i class="fas fa-file-invoice-dollar" aria-hidden="true"></i>
-      <span>My Billing &amp; Payments</span>
-    </a>
-
-    <a href="notices.html" data-nav="notices.html">
-      <i class="fas fa-bullhorn" aria-hidden="true"></i>
-      <span>Estate Notice Board</span>
-    </a>
-
-    <a href="ahewa.html" data-nav="ahewa.html" data-ahewa-only hidden>
-      <i class="fas fa-chart-pie" aria-hidden="true"></i>
-      <span>AHEWA</span>
-    </a>
-
-    <a href="ahewa-events.html" data-nav="ahewa-events.html" data-ahewa-only hidden>
-      <i class="fas fa-calendar-alt" aria-hidden="true"></i>
-      <span>AHEWA Events</span>
-    </a>
-
-    <a href="ahewa-event.html" data-nav="ahewa-event.html" data-ahewa-only hidden>
-      <i class="fas fa-calendar-day" aria-hidden="true"></i>
-      <span>AHEWA Event</span>
-    </a>
-
-    <a href="security-visitors.html" data-nav="security-visitors.html" data-roles="security,admin,super-admin" hidden>
-      <i class="fas fa-shield-halved" aria-hidden="true"></i>
-      <span>Security - Visitors</span>
-    </a>
-
-    <a href="admin.html" data-nav="admin.html" data-roles="admin,super-admin" hidden>
-      <i class="fas fa-user-shield" aria-hidden="true"></i>
-      <span>Admin</span>
-    </a>
-
-    <a href="super-admin.html" data-nav="super-admin.html" data-roles="super-admin" hidden>
-      <i class="fas fa-crown" aria-hidden="true"></i>
-      <span>Super Admin</span>
-    </a>
-    <a href="pooling.html" data-nav="pooling.html" data-roles="resident,admin,super-admin"><i class="fas fa-car-side" aria-hidden="true"></i><span>Car Pooling &amp; Hailing</span></a>
+    <a href="about.html" data-nav="about.html"><i class="fas fa-circle-info"></i><span>About AHE</span></a>
+    <a href="index.html" data-nav="index.html"><i class="fas fa-compass"></i><span>Discover</span></a>
+    <a href="provider-dashboard.html" data-nav="provider-dashboard.html" class="is-active"><i class="fas fa-briefcase"></i><span>My Bookings</span></a>
+    <a href="provider-profile.html" data-nav="provider-profile.html"><i class="fas fa-store"></i><span>My Profile</span></a>
   </nav>
 
   <div class="side-rail__footer">
     <div class="side-rail__status">
-      <span class="side-rail__dot"></span>
-      Estate server connected
+      <span class="side-rail__dot"></span> Estate server connected
     </div>
   </div>
 </aside>
 
-<!-- Mobile toggle -->
 <button class="side-rail__toggle" id="side-rail-toggle" aria-label="Toggle navigation" type="button">
   <i class="fas fa-bars"></i>
 </button>
 <div class="side-rail__backdrop" id="side-rail-backdrop"></div>
-
 
 <div class="side-rail__content">
   <div class="side-rail__topbar">
@@ -122,23 +207,29 @@
     </div>
   </div>
 
-  <main class="container dx-main">
-    <div class="page-head page-head--with-actions">
-      <div class="page-head__text">
-        <h1 id="page-title">My incoming bookings</h1>
-        <p>Requests residents have sent you. Accept and quote your price, decline to pass, then mark completed when the job is done. The resident pays by M-Pesa after completion.</p>
-      </div>
+  <!-- ============================================================
+       MAIN CONTENT
+       ============================================================ -->
+  <main class="vendor-dashboard">
+
+    <div class="page-header">
+      <h1 id="page-title">Incoming bookings</h1>
+      <p>Requests residents have sent you. Accept and quote your price, decline to pass, then mark completed when the job is done. The resident pays by M-Pesa after completion.</p>
     </div>
 
-    <div id="provider-bookings" class="section" style="padding-top:0;"></div>
+    <!-- js/provider-dashboard.js renders the filters, table and pagination here -->
+    <div id="provider-bookings"><div class="empty-state">Loading bookings…</div></div>
+
   </main>
 </div>
 
+<!-- Scripts -->
 <script src="js/auth.js?v=8"></script>
 <script src="js/api.js?v=14"></script>
 <script src="js/main.js?v=11"></script>
 <script src="js/ahewa-nav.js"></script>
-<script src="js/provider-dashboard.js"></script>
+<script src="js/provider-dashboard.js?v=3"></script>
 <script src="js/table-tools.js?v=1"></script>
+<script src="js/assistant.js"></script>
 </body>
 </html>

@@ -507,6 +507,8 @@ const Api = {
     request(`/residents/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   removeResident: (id) =>
     request(`/residents/${id}`, { method: "DELETE" }),
+  getBookingReceipt: (id) =>
+    request(`/bookings/${encodeURIComponent(id)}/receipt`),
 
   /* ---------- Admin exports ---------- */
   downloadResidentsReport: async (kind, params = {}) => {
