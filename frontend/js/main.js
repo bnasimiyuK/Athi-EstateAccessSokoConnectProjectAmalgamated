@@ -392,6 +392,91 @@ function setupSideRailToggle() {
   }
 })();
 
+/* ------------------------------------------------------------
+   Shared notice bell — inject on every page for residents/vendors
+   ------------------------------------------------------------ */
+function setupGlobalNoticeBell() {
+  const user =
+    (typeof getUser === "function" && getUser()) ||
+    null;
+
+  const role = String(user?.role || "")
+    .toLowerCase()
+    .replace(/[_\s]/g, "-");
+
+  if (![
+    "resident", "vendor", "provider",
+    "admin", "super-admin", "super_admin", "superadmin", "super"
+  ].includes(role)) return;
+
+  // Load shared bell styles on pages that don't include them directly.
+  if (!document.querySelector('link[data-notice-bell-css]')) {
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = "/css/notice-bell.css";
+    stylesheet.dataset.noticeBellCss = "true";
+    document.head.appendChild(stylesheet);
+  }
+
+  // Reuse existing bell markup (for example on Discover or notices.html).
+  // Otherwise add it to the page body so it works without a topbar.
+  if (!document.getElementById("notice-bell")) {
+    const container = document.createElement("div");
+    container.className = "discover-notice-center";
+    container.id = "discover-notice-center";
+    container.innerHTML = `
+      <button
+        id="notice-bell"
+        class="discover-notice-bell"
+        type="button"
+        aria-label="Notifications"
+        aria-controls="notice-notification-panel"
+        aria-expanded="false">
+        <i class="fas fa-bell" aria-hidden="true"></i>
+        <span
+          id="notice-bell-count"
+          class="discover-notice-bell__count"
+          aria-label="Unread notices"
+          hidden>0</span>
+      </button>
+
+      <section
+        id="notice-notification-panel"
+        class="discover-notice-panel"
+        aria-label="Notice notifications"
+        hidden>
+        <header class="discover-notice-panel__head">
+          <h2>New notices</h2>
+          <button type="button" id="mark-notifications-read">
+            Mark all read
+          </button>
+        </header>
+
+        <div class="discover-notice-panel__settings">
+          <button type="button" id="enable-browser-notifications">
+            Enable browser alerts
+          </button>
+        </div>
+
+        <div id="notice-notification-list">
+          <p class="notice-notification-empty">
+            Checking for new notices…
+          </p>
+        </div>
+      </section>
+    `;
+    document.body.appendChild(container);
+  }
+
+  // Load the bell behavior once. It must support an already-loaded DOM.
+  if (!document.querySelector('script[data-notice-bell-script]')) {
+    const script = document.createElement("script");
+    script.src = "/js/notice-bell.js?v=6";
+    script.dataset.noticeBellScript = "true";
+    document.body.appendChild(script);
+  }
+}
+
 /* ---------------- INIT ----------------
    Wait for API discovery before running anything. On the phone,
    this probes LAN_IP_CANDIDATES and picks the first responding IP;
@@ -403,6 +488,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   markActiveNav();
   renderAuthNav();
+  setupGlobalNoticeBell();
   setupDropdown();
   setupSideRailToggle();
 });

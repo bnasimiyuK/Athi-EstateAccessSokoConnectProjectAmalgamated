@@ -1,25 +1,217 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Estate Notice Board - Athi Soko Access</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
-<link rel="stylesheet" href="/css/styles.css" />
-<link rel="icon" href="data:,">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Estate Notice Board - Athi Soko Access</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="icon" href="data:," />
+
+  <style>
+    .notice-notification-center {
+      position: relative;
+      display: flex;
+      align-items: center;
+      margin-left: auto;
+      padding: 8px 12px;
+      z-index: 20;
+    }
+
+    .notice-notification-bell {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 42px;
+      height: 42px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-s);
+      background: var(--paper);
+      color: var(--ink);
+      cursor: pointer;
+      font-size: 1rem;
+    }
+
+    .notice-notification-bell:hover {
+      background: var(--paper-dim);
+      border-color: var(--ochre);
+    }
+
+    .notice-notification-bell__count {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      min-width: 19px;
+      height: 19px;
+      padding: 0 5px;
+      border: 2px solid var(--paper);
+      border-radius: 999px;
+      background: var(--clay);
+      color: #fff;
+      font-size: .68rem;
+      font-weight: 700;
+      line-height: 15px;
+      text-align: center;
+    }
+
+    .notice-notification-panel {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 12px;
+      width: min(360px, calc(100vw - 32px));
+      max-height: min(480px, calc(100vh - 100px));
+      overflow-y: auto;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-m);
+      background: var(--paper);
+      box-shadow: 0 12px 32px rgba(22, 35, 63, .18);
+    }
+
+    .notice-notification-panel[hidden] {
+      display: none !important;
+    }
+
+    .notice-notification-panel__head {
+      position: sticky;
+      top: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line);
+      background: var(--paper);
+    }
+
+    .notice-notification-panel__head h2 {
+      margin: 0;
+      font-size: 1rem;
+      color: var(--ink);
+    }
+
+    .notice-notification-panel__head button {
+      padding: 4px 0;
+      border: 0;
+      background: transparent;
+      color: var(--ochre-dark);
+      font: inherit;
+      font-size: .78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .notice-notification-panel__settings {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--line);
+      background: var(--paper-dim);
+    }
+
+    .notice-notification-panel__settings button {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--ink-70);
+      font: inherit;
+      font-size: .8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .notice-notification-panel__settings button:hover {
+      color: var(--ochre-dark);
+    }
+
+    .notice-notification-panel__settings button:disabled {
+      color: var(--ink-40);
+      cursor: not-allowed;
+    }
+
+    .notice-notification-empty {
+      margin: 0;
+      padding: 20px 16px;
+      color: var(--ink-70);
+      font-size: .85rem;
+    }
+
+    .notice-notification {
+      display: flex;
+      width: 100%;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 16px;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--ink);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .notice-notification:hover {
+      background: var(--paper-dim);
+    }
+
+    .notice-notification.is-unread {
+      background: var(--amber-tint);
+    }
+
+    .notice-notification__icon {
+      flex: 0 0 28px;
+      display: inline-flex;
+      justify-content: center;
+      padding-top: 2px;
+      font-size: 1.1rem;
+    }
+
+    .notice-notification__content {
+      display: flex;
+      min-width: 0;
+      flex: 1;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .notice-notification__content strong {
+      overflow-wrap: anywhere;
+      font-size: .84rem;
+      font-weight: 600;
+    }
+
+    .notice-notification__content small {
+      color: var(--ink-70);
+      font-size: .72rem;
+    }
+
+    .notice-notification__dot {
+      flex: 0 0 8px;
+      width: 8px;
+      height: 8px;
+      margin-top: 6px;
+      border-radius: 50%;
+      background: var(--ochre);
+    }
+
+    @media (max-width: 600px) {
+      .notice-notification-center {
+        padding: 6px;
+      }
+
+      .notice-notification-panel {
+        right: 6px;
+      }
+    }
+  </style>
 </head>
+
 <body class="discover-body has-sidebar">
 
-<!-- ============================================================
-     SIDEBAR
-     ============================================================ -->
 <aside class="side-rail" id="side-rail" aria-label="Main navigation">
-
   <a href="/index.html" class="side-rail__brand" aria-label="Athi Soko Connect - home">
     <svg class="side-rail__mark" viewBox="0 0 44 44" aria-hidden="true">
-      <rect width="44" height="44" rx="12" fill="#16233f"/>
-      <path d="M12 30 22 13l10 17z" fill="none" stroke="#c8862a" stroke-width="2.6" stroke-linejoin="round"/>
-      <circle cx="22" cy="26" r="2.6" fill="#fff"/>
+      <rect width="44" height="44" rx="12" fill="#16233f" />
+      <path d="M12 30 22 13l10 17z" fill="none" stroke="#c8862a" stroke-width="2.6" stroke-linejoin="round" />
+      <circle cx="22" cy="26" r="2.6" fill="#fff" />
     </svg>
     <span class="side-rail__brand-text">
       <b>Athi Soko Connect</b>
@@ -28,7 +220,7 @@
   </a>
 
   <nav class="side-rail__nav" aria-label="Main">
-    <a href="about.html" data-nav="about.html">
+    <a href="/about.html" data-nav="about.html">
       <i class="fas fa-circle-info" aria-hidden="true"></i>
       <span>About AHE</span>
     </a>
@@ -97,42 +289,88 @@
   </div>
 </aside>
 
-<!-- Mobile toggle -->
-<button class="side-rail__toggle" id="side-rail-toggle" aria-label="Toggle navigation" type="button">
-  <i class="fas fa-bars"></i>
+<button class="side-rail__toggle"
+        id="side-rail-toggle"
+        aria-label="Toggle navigation"
+        type="button">
+  <i class="fas fa-bars" aria-hidden="true"></i>
 </button>
 <div class="side-rail__backdrop" id="side-rail-backdrop"></div>
 
-<!-- ============================================================
-     PAGE CONTENT
-     ============================================================ -->
 <div class="side-rail__content">
-<div class="side-rail__topbar">
+  <div class="side-rail__topbar">
     <div class="side-rail__topbar-inner">
       <div class="side-rail__topbar-left" id="topbar-left"></div>
+
+      <div class="notice-notification-center">
+        <button
+          id="notice-bell"
+          class="notice-notification-bell"
+          type="button"
+          aria-label="Notifications"
+          aria-controls="notice-notification-panel"
+          aria-expanded="false">
+          <i class="fas fa-bell" aria-hidden="true"></i>
+          <span
+            id="notice-bell-count"
+            class="notice-notification-bell__count"
+            aria-label="Unread notices"
+            hidden>0</span>
+        </button>
+
+        <section
+          id="notice-notification-panel"
+          class="notice-notification-panel"
+          aria-label="Notice notifications"
+          hidden>
+          <header class="notice-notification-panel__head">
+            <h2>New notices</h2>
+            <button type="button" id="mark-notifications-read">
+              Mark all read
+            </button>
+          </header>
+
+          <div class="notice-notification-panel__settings">
+            <button
+              type="button"
+              id="enable-browser-notifications">
+              Enable browser alerts
+            </button>
+          </div>
+
+          <div id="notice-notification-list">
+            <p class="notice-notification-empty">
+              Loading notifications…
+            </p>
+          </div>
+        </section>
+      </div>
+
       <div class="side-rail__topbar-user" id="topbar-user"></div>
     </div>
   </div>
-  <main class="container dx-main">
 
-    <!-- HERO -->
+  <main class="container dx-main">
     <section class="dx-hero">
       <div>
-        <span class="dx-pill"><i>â—†</i> OFFICIAL COMMUNICATIONS</span>
+        <span class="dx-pill">
+          <i aria-hidden="true">◆</i> OFFICIAL COMMUNICATIONS
+        </span>
         <h1>Estate Notice Board</h1>
         <p>
-          Official announcements from the estate admin. Utility notices, security
-          alerts, events, and billing reminders - all in one place.
+          Official announcements from the estate admin. Utility notices,
+          security alerts, events, and billing reminders — all in one place.
         </p>
+
         <ul class="dx-trust">
-          <li><i>&#x2713;</i> Official admin posts only</li>
-          <li><i>&#x2713;</i> Sorted newest first</li>
-          <li><i>&#x2713;</i> Filter by category</li>
+          <li><i aria-hidden="true">&#x2713;</i> Official admin posts only</li>
+          <li><i aria-hidden="true">&#x2713;</i> Sorted newest first</li>
+          <li><i aria-hidden="true">&#x2713;</i> Filter by category</li>
         </ul>
 
         <div class="admin-hero-actions" id="admin-actions" style="display:none;">
           <button id="btn-new-notice" class="btn btn--primary" type="button">
-            <span>&#x271A;</span> New notice
+            <span aria-hidden="true">&#x271A;</span> New notice
           </button>
         </div>
       </div>
@@ -144,37 +382,43 @@
             <strong>Notices posted</strong>
             <small>All time</small>
           </div>
-          <span class="dx-stat__icon dx-stat__icon--ink">&#x1F4CC;</span>
+          <span class="dx-stat__icon dx-stat__icon--ink" aria-hidden="true">&#x1F4CC;</span>
         </div>
+
         <div class="dx-stat">
           <div class="dx-stat__body">
             <b id="hero-recent">&ndash;</b>
             <strong>Last 7 days</strong>
             <small>Recent updates</small>
           </div>
-          <span class="dx-stat__icon dx-stat__icon--teal">&#x1F196;</span>
+          <span class="dx-stat__icon dx-stat__icon--teal" aria-hidden="true">&#x1F196;</span>
         </div>
+
         <div class="dx-stat">
           <div class="dx-stat__body">
             <b id="hero-pinned">&ndash;</b>
             <strong>Pinned</strong>
             <small>Important posts</small>
           </div>
-          <span class="dx-stat__icon dx-stat__icon--amber">&#x1F4CC;</span>
+          <span class="dx-stat__icon dx-stat__icon--amber" aria-hidden="true">&#x1F4CC;</span>
         </div>
       </div>
     </section>
 
-    <!-- FILTERS -->
     <section class="admin-section">
       <div class="dx-search">
         <label class="dx-input dx-input--search">
-          <span>&#x23F1;&#xFE0F;</span>
-          <input type="text" id="filter-search" placeholder="Search notices&hellip;">
+          <span aria-hidden="true">&#x23F1;&#xFE0F;</span>
+          <input
+            type="text"
+            id="filter-search"
+            placeholder="Search notices…"
+            aria-label="Search notices"
+          />
         </label>
 
         <label class="dx-input dx-input--select">
-          <select id="filter-category">
+          <select id="filter-category" aria-label="Filter by category">
             <option value="">All categories</option>
             <option value="utility">Utility</option>
             <option value="security">Security</option>
@@ -187,49 +431,57 @@
         </label>
 
         <button class="dx-filter-btn" id="apply-filters" type="button">
-          <span>&#x2699;&#xFE0F;</span> Apply
+          <span aria-hidden="true">&#x2699;&#xFE0F;</span> Apply
         </button>
-        <button class="dx-reset" id="reset-filters" type="button">Reset</button>
+
+        <button class="dx-reset" id="reset-filters" type="button">
+          Reset
+        </button>
       </div>
     </section>
 
-    <!-- NOTICES -->
     <section class="admin-section">
       <div class="dx-section-head">
         <div>
           <span class="dx-eyebrow-sm">ALL NOTICES</span>
           <h2 id="results-title">Latest first</h2>
-          <p id="results-count">Loading&hellip;</p>
+          <p id="results-count">Loading…</p>
         </div>
       </div>
 
       <div id="notices-list">
-        <div class="empty-state">Loading notices&hellip;</div>
+        <div class="empty-state">Loading notices…</div>
       </div>
 
       <div id="pagination"></div>
     </section>
-
   </main>
 
   <footer class="site-footer">
     <div class="container" style="text-align:center;">
-      Official estate communications only. Residents should contact admin directly for personal matters.
+      Official estate communications only. Residents should contact admin
+      directly for personal matters.
     </div>
   </footer>
 </div>
 
-<!-- COMPOSE MODAL (admin/super only) -->
 <div class="modal-backdrop" id="compose-modal">
-  <div class="modal" style="max-width: 560px;">
+  <div class="modal" style="max-width:560px;">
     <h3 id="compose-title">New notice</h3>
+
     <form id="compose-form">
-      <div class="field" style="margin-bottom: 12px;">
+      <div class="field" style="margin-bottom:12px;">
         <label for="n-title">Title</label>
-        <input type="text" id="n-title" required maxlength="120" placeholder="e.g. Water maintenance on Saturday" />
+        <input
+          type="text"
+          id="n-title"
+          required
+          maxlength="120"
+          placeholder="e.g. Water maintenance on Saturday"
+        />
       </div>
 
-      <div class="field" style="margin-bottom: 12px;">
+      <div class="field" style="margin-bottom:12px;">
         <label for="n-category">Category</label>
         <select id="n-category" required>
           <option value="utility">Utility</option>
@@ -242,22 +494,32 @@
         </select>
       </div>
 
-      <div class="field" style="margin-bottom: 12px;">
+      <div class="field" style="margin-bottom:12px;">
         <label for="n-body">Message</label>
-        <textarea id="n-body" rows="5" required maxlength="2000" placeholder="What residents should know&hellip;"></textarea>
+        <textarea
+          id="n-body"
+          rows="5"
+          required
+          maxlength="2000"
+          placeholder="What residents should know…"></textarea>
       </div>
 
-      <div class="field" style="margin-bottom: 12px;">
+      <div class="field" style="margin-bottom:12px;">
         <label class="check-row">
-          <input type="checkbox" id="n-pinned" /> Pin this notice to the top
+          <input type="checkbox" id="n-pinned" />
+          Pin this notice to the top
         </label>
       </div>
 
       <div id="compose-error" class="msg msg--error" hidden></div>
 
       <div class="modal-actions">
-        <button type="button" class="btn btn--ghost" id="compose-cancel">Cancel</button>
-        <button type="submit" class="btn btn--primary" id="compose-submit">Publish</button>
+        <button type="button" class="btn btn--ghost" id="compose-cancel">
+          Cancel
+        </button>
+        <button type="submit" class="btn btn--primary" id="compose-submit">
+          Publish
+        </button>
       </div>
     </form>
   </div>
@@ -267,8 +529,8 @@
 <script src="/js/api.js?v=14"></script>
 <script src="/js/main.js?v=11"></script>
 <script src="/js/notices.js"></script>
-<script src="js/export-tools.js"></script>
-<script src="js/table-tools.js?v=1"></script>
-<script src="js/assistant.js"></script>
+<script src="/js/export-tools.js"></script>
+<script src="/js/table-tools.js?v=1"></script>
+<script src="/js/assistant.js"></script>
 </body>
 </html>
