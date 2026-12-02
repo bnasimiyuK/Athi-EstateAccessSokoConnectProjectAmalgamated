@@ -1,0 +1,90 @@
+/* About page palette overrides — uses the shared Athi Soko design tokens. */
+
+.vp-hero {
+  background: var(--ink);
+}
+
+.vp-hero_overlay {
+  background: linear-gradient(
+    180deg,
+    rgba(22, 35, 63, 0.25) 0%,
+    rgba(22, 35, 63, 0.55) 55%,
+    rgba(22, 35, 63, 0.88) 100%
+  );
+}
+
+/* Use the site's ochre accent for the main calls to action. */
+.vp-btn--solid,
+.vp-card_btn {
+  background: var(--ochre);
+  color: var(--paper);
+}
+
+.vp-btn--solid:hover,
+.vp-card_btn:hover {
+  background: var(--ochre-dark);
+  color: var(--paper);
+}
+
+/* Keep dark buttons in the same navy as the rest of the site. */
+.vp-btn--dark {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.vp-btn--dark:hover {
+  background: #0f1a2e;
+  color: var(--paper);
+}
+
+/* Make the secondary hero action fit the shared border and ink palette. */
+.vp-btn--outline {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+.vp-btn--outline:hover {
+  background: var(--paper-dim);
+  border-color: var(--ink);
+}
+
+/* Replace the old standalone green link color with the shared accent. */
+.vp-link,
+.vp-privacy a {
+  color: var(--ochre-dark);
+}
+
+.vp-link:hover,
+.vp-privacy a:hover {
+  color: var(--ink);
+}
+
+/* Keep cards and sections on the same paper, white, and line palette. */
+.vp-card,
+.vp-app-card,
+.vp-join,
+.vp-vm-card,
+.vp-mini-card,
+.vp-contact-card,
+.vp-contact-form {
+  border-color: var(--line);
+}
+
+.vp-app-qr-inner {
+  background: var(--paper);
+  border-color: var(--line);
+}
+
+/* Use shared colors for the contact icons and objective icons. */
+.vp-contact-icon,
+.vp-mini-card i {
+  color: var(--ochre);
+}
+
+/* Use the shared input focus color. */
+.vp-contact-form input:focus,
+.vp-contact-form textarea:focus {
+  border-color: var(--ochre);
+  box-shadow: 0 0 0 3px rgba(200, 134, 42, 0.12);
+}
