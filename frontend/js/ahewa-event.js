@@ -1,39 +1,72 @@
 /* ============================================================
-   ahewa-event.js — Event detail page
-   Renders full matrix for admins + signatories,
-   limited view for regular residents.
+   ahewa-event.js — AHEWA event detail page
    ============================================================ */
 
-/* API base is resolved asynchronously by api.js at page load. */
 let API = null;
+
 if (window.__apiReady) {
-  window.__apiReady.then((base) => { API = base; });
+  window.__apiReady.then((base) => {
+    API = base;
+  });
 }
 
-function escapeHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+let CAN_UPLOAD_PHOTOS = false;
+let PHOTOS = [];
+
+function normalizeBackButton() {
+  const links = Array.from(document.querySelectorAll('a[href="ahewa.html"]'));
+  for (const link of links) {
+    if (/back to ahewa dashboard/i.test(link.textContent || "")) {
+      link.textContent = "← Back to AHEWA Dashboard";
+    }
+  }
 }
 
-function fmtDate(iso) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-KE", { year: "numeric", month: "short", day: "numeric" });
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
-function fmtDateTime(iso) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("en-KE", { dateStyle: "medium", timeStyle: "short" });
+function fmtDate(value) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleDateString("en-KE", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
 }
 
-function fmtMoney(n) {
-  return "KSh " + Number(n || 0).toLocaleString();
+function fmtDateTime(value) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleString("en-KE", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+function fmtMoney(value) {
+  return "KSh " + Number(value || 0).toLocaleString("en-KE");
 }
 
 async function authFetch(path, options = {}) {
-  // Wait for discovery on first call if it hasn't finished yet.
   if (!API && typeof window.discoverApiBase === "function") {
     API = await window.discoverApiBase();
+  }
+
+  if (!API) {
+    throw new Error("The API base URL has not been discovered.");
   }
 
   const token = localStorage.getItem("asc_token");
@@ -42,645 +75,808 @@ async function authFetch(path, options = {}) {
     Authorization: "Bearer " + (token || ""),
     ...(options.headers || {}),
   };
-  const res = await fetch(API + path, { ...options, headers });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+
+  const response = await fetch(API + path, {
+    ...options,
+    headers,
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`HTTP ${response.status}: ${text || response.statusText}`);
   }
-  if (res.status === 204) return null;
-  return res.json();
+
+  if (response.status === 204) return null;
+  return response.json();
 }
 
 function getEventId() {
   const params = new URLSearchParams(window.location.search);
-  const id = parseInt(params.get("id"), 10);
-  return isNaN(id) ? null : id;
+  const fromQuery =
+    params.get("id") ||
+    params.get("event_id") ||
+    params.get("welfare_event_id");
+
+  if (fromQuery && String(fromQuery).trim() !== "") {
+    const clean = String(fromQuery).trim();
+    sessionStorage.setItem("ahewa_selected_event_id", clean);
+    return clean;
+  }
+
+  // Fallback if the local dev server strips query strings during redirects
+  const fromStorage = sessionStorage.getItem("ahewa_selected_event_id");
+  if (fromStorage && String(fromStorage).trim() !== "") {
+    return String(fromStorage).trim();
+  }
+
+  return null;
+}
+
+function getPhotoGalleryElements() {
+  const targets = new Set();
+
+  const knownIds = [
+    "photo-gallery",
+    "photos-list",
+    "event-photos",
+    "gallery-wrap",
+    "photos-wrap",
+    "ahewa-photos",
+    "gallery",
+    "photos-grid",
+    "ahewa-photo-gallery",
+  ];
+
+  for (const id of knownIds) {
+    const el = document.getElementById(id);
+    if (el) targets.add(el);
+  }
+
+  const allEls = Array.from(document.querySelectorAll("div, section, ul, ol"));
+  for (const el of allEls) {
+    const text = (el.textContent || "").trim();
+    if (
+      /loading photos/i.test(text) &&
+      el.querySelectorAll("div, section, ul, ol").length === 0
+    ) {
+      targets.add(el);
+    }
+  }
+
+  const headings = Array.from(
+    document.querySelectorAll("h1, h2, h3, h4, h5, h6, label, p")
+  );
+  const galleryHeading = headings.find((h) =>
+    /event photo gallery/i.test((h.textContent || "").trim())
+  );
+  if (galleryHeading && galleryHeading.nextElementSibling) {
+    const next = galleryHeading.nextElementSibling;
+    if (!next.id || !next.id.includes("export")) {
+      targets.add(next);
+    }
+  }
+
+  return Array.from(targets);
+}
+
+function resolvePhotoSrc(photo) {
+  if (!photo) return "";
+  if (typeof photo === "string") return photo;
+
+  const raw =
+    photo.url ||
+    photo.photo_url ||
+    photo.image_url ||
+    photo.file_url ||
+    photo.path ||
+    photo.filename ||
+    "";
+
+  if (!raw) return "";
+  if (
+    /^https?:\/\//i.test(raw) ||
+    raw.startsWith("data:") ||
+    raw.startsWith("blob:")
+  ) {
+    return raw;
+  }
+
+  if (API) {
+    const cleanBase = String(API).replace(/\/+$/, "");
+    const cleanPath = String(raw).startsWith("/") ? raw : `/${raw}`;
+    return cleanBase + cleanPath;
+  }
+
+  return raw;
+}
+
+function decodeTokenPayload() {
+  try {
+    const token = localStorage.getItem("asc_token");
+    if (!token) return null;
+
+    const parts = token.split(".");
+    if (parts.length < 2) return null;
+
+    return JSON.parse(atob(parts[1]));
+  } catch {
+    return null;
+  }
 }
 
 function currentUserId() {
-  try {
-    const token = localStorage.getItem("asc_token");
-    if (!token) return null;
-    const payload = JSON.parse(atob(token.split(".")[1]));
-    return payload.id || null;
-  } catch { return null; }
+  const payload = decodeTokenPayload();
+  return payload && payload.id != null ? payload.id : null;
 }
 
 function currentUserRole() {
-  try {
-    const token = localStorage.getItem("asc_token");
-    if (!token) return null;
-    const payload = JSON.parse(atob(token.split(".")[1]));
-    return payload.role || null;
-  } catch { return null; }
+  const payload = decodeTokenPayload();
+  return payload && payload.role ? payload.role : null;
 }
 
-/* ============================================================
-   RENDER — Event header (both modes)
-   ============================================================ */
-function renderHeader(d) {
-  const e = d.event;
-  const el = document.getElementById("event-header");
-  const typeLabel = e.event_type === "PRINCIPAL" ? "Deceased principal" : "Deceased dependant";
+function sameId(left, right) {
+  return left != null && right != null && String(left) === String(right);
+}
+
+function renderHeader(details) {
+  const event = details.event;
+  const element = document.getElementById("event-header");
+
+  if (!element || !event) return;
+
+  const typeLabel =
+    event.event_type === "PRINCIPAL"
+      ? "Deceased principal"
+      : "Deceased dependant";
 
   let statusBadge = "";
-  if (d.access === "full") {
-    statusBadge = e.is_disbursed
+
+  if (details.access === "full") {
+    statusBadge = event.is_disbursed
       ? `<span class="badge" style="background:#d1fae5;color:#065f46;">Disbursed</span>`
-      : (d.is_fully_approved
-        ? `<span class="badge" style="background:#fef3c7;color:#92400e;">Approved — pending disbursement</span>`
-        : `<span class="badge badge--pending">Open</span>`);
+      : details.is_fully_approved
+      ? `<span class="badge" style="background:#fef3c7;color:#92400e;">Approved — pending disbursement</span>`
+      : `<span class="badge badge--pending">Open</span>`;
   }
 
-  el.innerHTML = `
+  element.innerHTML = `
     <div class="page-head page-head--with-actions" style="padding-top:0;">
-      <div class="page-head_text">
-        <h1 style="font-size:1.6rem; margin-bottom:4px;">${escapeHtml(e.event_title)}</h1>
+      <div class="page-head__text">
+        <h1 style="font-size:1.6rem;margin-bottom:4px;">
+          ${escapeHtml(event.event_title)}
+        </h1>
         <p style="margin:0;">
-          ${escapeHtml(typeLabel)} · ${fmtMoney(e.contribution_amount)} per member · Event date: ${fmtDate(e.event_date)}
+          ${escapeHtml(typeLabel)} ·
+          ${fmtMoney(event.contribution_amount)} per member ·
+          Event date: ${fmtDate(event.event_date)}
           <br>
           <small style="color:var(--ink-70);">
-            Affected member: <b>${escapeHtml(e.affected_member_name)}</b>
-            (${escapeHtml(e.affected_member_house || "—")}${e.affected_member_court ? ` · ${escapeHtml(e.affected_member_court)}` : ""})
+            Affected member:
+            <b>${escapeHtml(event.affected_member_name)}</b>
+            (${escapeHtml(event.affected_member_house || "—")}${
+              event.affected_member_court
+                ? ` · ${escapeHtml(event.affected_member_court)}`
+                : ""
+            })
           </small>
         </p>
-        ${e.description ? `<p style="margin-top:8px;">${escapeHtml(e.description)}</p>` : ""}
+        ${
+          event.description
+            ? `<p style="margin-top:8px;">${escapeHtml(event.description)}</p>`
+            : ""
+        }
       </div>
       <div style="flex-shrink:0;">${statusBadge}</div>
     </div>
   `;
 }
 
-/* ============================================================
-   RENDER — Limited view (regular resident)
-   ============================================================ */
-function renderLimitedView(d) {
+function renderLimitedView(details) {
   const approvals = document.getElementById("approvals-panel");
+  if (approvals && approvals.parentElement) {
+    approvals.parentElement.style.display = "none";
+  }
+
   const exportsSection = document.getElementById("exports-section");
+  if (exportsSection) {
+    exportsSection.style.display = "none";
+  }
 
-  // Hide admin-only sections
-  approvals.parentElement.style.display = "none";
-  if (exportsSection) exportsSection.style.display = "none";
+  const stats = document.getElementById("contrib-stats");
+  const table = document.getElementById("contrib-table");
+  const contribution = details.my_contribution;
 
-  const me = d.my_contribution;
+  if (!contribution) {
+    if (stats) stats.innerHTML = "";
 
-  // If resident isn't billed (e.g. they're the affected member), show a message
-  if (!me) {
-    document.getElementById("contrib-stats").innerHTML = "";
-    document.getElementById("contrib-table").innerHTML = `
-      <div class="empty-state" style="padding: 40px;">
-        <b>You are not required to contribute to this event.</b>
-        <br><br>
-        ${d.is_affected_member
-          ? "This event was created for you — you are the affected member."
-          : "You are not currently an AHEWA member or were not part of AHEWA when this event was created."}
+    if (table) {
+      table.innerHTML = `
+        <div class="empty-state" style="padding:40px;">
+          <b>You are not required to contribute to this event.</b>
+          <br><br>
+          ${
+            details.is_affected_member
+              ? "This event was created for you — you are the affected member."
+              : "You are not currently an AHEWA member or were not part of AHEWA when this event was created."
+          }
+        </div>
+      `;
+    }
+
+    return;
+  }
+
+  const due = Number(contribution.amount_due || 0);
+  const paid = Number(contribution.amount_paid || 0);
+  const remaining = Math.max(0, due - paid);
+
+  const statusBadge =
+    contribution.status === "paid"
+      ? `<span class="badge badge--verified">Paid</span>`
+      : contribution.status === "partial"
+      ? `<span class="badge badge--partial">Partial</span>`
+      : `<span class="badge badge--overdue">Unpaid</span>`;
+
+  if (stats) {
+    stats.innerHTML = `
+      <div class="stat-tile stat-tile--info">
+        <div class="stat-tile__value">${fmtMoney(due)}</div>
+        <div class="stat-tile__label">Your contribution</div>
+      </div>
+      <div class="stat-tile ${
+        contribution.status === "paid" ? "stat-tile--ok" : "stat-tile--warn"
+      }">
+        <div class="stat-tile__value">${fmtMoney(paid)}</div>
+        <div class="stat-tile__label">Amount paid</div>
+      </div>
+      <div class="stat-tile ${
+        remaining > 0 ? "stat-tile--danger" : "stat-tile--ok"
+      }">
+        <div class="stat-tile__value">${fmtMoney(remaining)}</div>
+        <div class="stat-tile__label">Outstanding</div>
       </div>
     `;
-    return;
   }
 
-  // Show their own contribution tile row
-  const statusBadge = me.status === "paid"
-    ? `<span class="badge badge--verified">Paid</span>`
-    : (me.status === "partial"
-      ? `<span class="badge badge--pending">Partial</span>`
-      : `<span class="badge badge--declined">Unpaid</span>`);
-
-  const remaining = Number(me.amount_due) - Number(me.amount_paid);
-
-  document.getElementById("contrib-stats").innerHTML = `
-    <div class="stat-tile stat-tile--info">
-      <div class="stat-tile_value">${fmtMoney(me.amount_due)}</div>
-      <div class="stat-tile_label">Your contribution</div>
-    </div>
-    <div class="stat-tile ${me.status === "paid" ? "stat-tile--ok" : "stat-tile--warn"}">
-      <div class="stat-tile_value">${fmtMoney(me.amount_paid)}</div>
-      <div class="stat-tile_label">Amount paid</div>
-    </div>
-    <div class="stat-tile ${remaining > 0 ? "stat-tile--danger" : "stat-tile--ok"}">
-      <div class="stat-tile_value">${fmtMoney(remaining)}</div>
-      <div class="stat-tile_label">Outstanding</div>
-    </div>
-  `;
-
-  // Replace table with a single-row confirmation
-  document.getElementById("contrib-table").innerHTML = `
-    <table>
-      <thead>
-        <tr>
-          <th>Event</th>
-          <th>Your share</th>
-          <th>Paid</th>
-          <th>Status</th>
-          <th>Paid on</th>
-          <th>Receipt</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td>${escapeHtml(d.event.event_title)}</td>
-          <td>${fmtMoney(me.amount_due)}</td>
-          <td>${fmtMoney(me.amount_paid)}</td>
-          <td>${statusBadge}</td>
-          <td>${me.paid_at ? fmtDate(me.paid_at) : "—"}</td>
-          <td>${escapeHtml(me.last_receipt || "—")}</td>
-        </tr>
-      </tbody>
-    </table>
-  `;
-
-  // Add "Pay" button if owing
-  if (remaining > 0) {
-    const payRow = document.createElement("div");
-    payRow.style.marginTop = "20px";
-    payRow.innerHTML = `
-      <a href="billing.html" class="btn btn--accent" style="display:inline-flex; gap:8px;">
-        💳 Pay ${fmtMoney(remaining)} via M-Pesa →
-      </a>
-      <p style="color:var(--ink-70); font-size:0.85rem; margin-top:8px;">
-        You'll be redirected to your billing page to complete the payment.
-      </p>
+  if (table) {
+    table.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Event</th>
+            <th>Your share</th>
+            <th>Paid</th>
+            <th>Status</th>
+            <th>Paid on</th>
+            <th>Receipt</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>${escapeHtml(details.event.event_title)}</td>
+            <td>${fmtMoney(due)}</td>
+            <td>${fmtMoney(paid)}</td>
+            <td>${statusBadge}</td>
+            <td>${contribution.paid_at ? fmtDate(contribution.paid_at) : "—"}</td>
+            <td>${escapeHtml(contribution.last_receipt || "—")}</td>
+          </tr>
+        </tbody>
+      </table>
     `;
-    document.getElementById("contrib-table").insertAdjacentElement("afterend", payRow);
+
+    if (remaining > 0) {
+      const payRow = document.createElement("div");
+      payRow.style.marginTop = "20px";
+      payRow.innerHTML = `
+        <a href="billing.html"
+           class="btn btn--accent"
+           style="display:inline-flex;gap:8px;">
+          Pay ${fmtMoney(remaining)} via M-Pesa
+        </a>
+        <p style="color:var(--ink-70);font-size:0.85rem;margin-top:8px;">
+          You will be redirected to your billing page to complete the payment.
+        </p>
+      `;
+      table.insertAdjacentElement("afterend", payRow);
+    }
   }
 }
 
-/* ============================================================
-   RENDER — Full view (admin or signatory)
-   ============================================================ */
-function renderFullView(d) {
-  // Contribution stats
-  const billed = d.contributions.length;
-  const paid = d.contributions.filter(c => c.status === "paid").length;
-  const collected = d.contributions.reduce((s, c) => s + Number(c.amount_paid || 0), 0);
-  const expected = d.contributions.reduce((s, c) => s + Number(c.amount_due || 0), 0);
-  const outstanding = expected - collected;
+function renderFullView(details) {
+  const contributions = Array.isArray(details.contributions)
+    ? details.contributions
+    : [];
 
-  document.getElementById("contrib-stats").innerHTML = `
-    <div class="stat-tile stat-tile--info">
-      <div class="stat-tile_value">${billed}</div>
-      <div class="stat-tile_label">Members billed</div>
-    </div>
-    <div class="stat-tile stat-tile--ok">
-      <div class="stat-tile_value">${paid} / ${billed}</div>
-      <div class="stat-tile_label">Paid</div>
-    </div>
-    <div class="stat-tile stat-tile--ok">
-      <div class="stat-tile_value">${collected.toLocaleString()}</div>
-      <div class="stat-tile_label">Collected (KSh)</div>
-    </div>
-    <div class="stat-tile stat-tile--warn">
-      <div class="stat-tile_value">${outstanding.toLocaleString()}</div>
-      <div class="stat-tile_label">Outstanding (KSh)</div>
-    </div>
-  `;
+  const billed = contributions.length;
+  const paidCount = contributions.filter(
+    (item) => item.status === "paid"
+  ).length;
 
-  // Contribution matrix
-  document.getElementById("contrib-table").innerHTML = `
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Member</th>
-          <th>House</th>
-          <th>Amount due</th>
-          <th>Amount paid</th>
-          <th>Status</th>
-          <th>Paid on</th>
-          <th>Receipt</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${d.contributions.map((c, i) => {
-          const statusBadge = c.status === "paid"
-            ? `<span class="badge badge--verified">Paid</span>`
-            : (c.status === "partial"
-              ? `<span class="badge badge--pending">Partial</span>`
-              : `<span class="badge badge--declined">Unpaid</span>`);
-          return `
-            <tr>
-              <td>${i + 1}</td>
-              <td>${escapeHtml(c.full_name)}</td>
-              <td>${escapeHtml(c.house_number || "—")}</td>
-              <td>${fmtMoney(c.amount_due)}</td>
-              <td>${fmtMoney(c.amount_paid)}</td>
-              <td>${statusBadge}</td>
-              <td>${c.paid_at ? fmtDate(c.paid_at) : "—"}</td>
-              <td>${escapeHtml(c.last_receipt || "—")}</td>
-            </tr>
-          `;
-        }).join("")}
-      </tbody>
-    </table>
-  `;
+  const collected = contributions.reduce(
+    (sum, item) => sum + Number(item.amount_paid || 0),
+    0
+  );
 
-  // Approvals panel
-  renderApprovals(d);
-}
+  const expected = contributions.reduce(
+    (sum, item) => sum + Number(item.amount_due || 0),
+    0
+  );
 
-/* ============================================================
-   RENDER — Signatory approvals panel (admin + signatory only)
-   ============================================================ */
-function renderApprovals(d) {
-  const el = document.getElementById("approvals-panel");
+  const outstanding = Math.max(0, expected - collected);
+  const stats = document.getElementById("contrib-stats");
 
-  if (!d.all_signatories.length) {
-    el.innerHTML = `<div class="empty-state">No signatories designated.</div>`;
-    return;
-  }
-
-  const uid = currentUserId();
-  const userRole = currentUserRole();
-  const isResidentUser = userRole === "resident";
-  const iAmSignatory = isResidentUser && d.all_signatories.some(s => s.resident_id === uid);
-  const iAlreadyApproved = isResidentUser && d.approvals.some(a => a.signatory_id === uid);
-
-  const sigRows = d.all_signatories.map(s => {
-    const approval = d.approvals.find(a => a.signatory_id === s.resident_id);
-    const isMe = isResidentUser && s.resident_id === uid;
-    return `
-      <div class="signatory-pill" style="border-left-color: ${approval ? 'var(--teal)' : 'var(--ochre)'};">
-        <div class="signatory-pill_role">${escapeHtml(s.role)}${isMe ? " (you)" : ""}</div>
-        <div class="signatory-pill_name">${escapeHtml(s.full_name)}</div>
-        <div style="margin-top:6px; font-size:0.8rem;">
-          ${approval
-            ? `<span style="color:var(--teal); font-weight:600;">✅ Approved ${fmtDateTime(approval.approved_at)}</span>`
-            : `<span style="color:var(--ochre-dark); font-weight:600;">⏳ Awaiting approval</span>`}
-        </div>
+  if (stats) {
+    stats.innerHTML = `
+      <div class="stat-tile stat-tile--info">
+        <div class="stat-tile__value">${billed}</div>
+        <div class="stat-tile__label">Members billed</div>
+      </div>
+      <div class="stat-tile stat-tile--ok">
+        <div class="stat-tile__value">${paidCount} / ${billed}</div>
+        <div class="stat-tile__label">Paid</div>
+      </div>
+      <div class="stat-tile stat-tile--ok">
+        <div class="stat-tile__value">${collected.toLocaleString("en-KE")}</div>
+        <div class="stat-tile__label">Collected (KSh)</div>
+      </div>
+      <div class="stat-tile stat-tile--warn">
+        <div class="stat-tile__value">${outstanding.toLocaleString("en-KE")}</div>
+        <div class="stat-tile__label">Outstanding (KSh)</div>
       </div>
     `;
-  }).join("");
-
-  const canApprove = iAmSignatory && !iAlreadyApproved && !d.event.is_disbursed;
-  const canMarkDisbursed = d.is_fully_approved && !d.event.is_disbursed;
-
-  el.innerHTML = `
-    <div class="signatories-strip" style="margin-bottom: 20px;">
-      ${sigRows}
-    </div>
-
-    <div style="display:flex; gap:12px; flex-wrap:wrap;">
-      ${canApprove
-        ? `<button class="btn btn--accent" id="btn-approve">✍️ Approve disbursement (as ${escapeHtml(currentRoleFor(d, uid))})</button>`
-        : (iAlreadyApproved && !d.event.is_disbursed
-          ? `<div class="notice" style="display:inline-block; padding:10px 16px;">You have already approved. Waiting on the other signatories.</div>`
-          : "")}
-      ${canMarkDisbursed
-        ? `<button class="btn btn--primary" id="btn-mark-disbursed">💰 Mark as disbursed</button>`
-        : ""}
-      ${d.event.is_disbursed
-        ? `<div class="notice" style="display:inline-block; padding:10px 16px; background:var(--teal-tint); color:var(--teal);">
-             ✅ Disbursed on ${fmtDate(d.event.disbursed_at)}
-           </div>`
-        : ""}
-    </div>
-  `;
-
-  if (canApprove) {
-    document.getElementById("btn-approve").addEventListener("click", () => approveDisbursement(d));
   }
-  if (canMarkDisbursed) {
-    document.getElementById("btn-mark-disbursed").addEventListener("click", () => markDisbursed(d));
+
+  const table = document.getElementById("contrib-table");
+
+  if (table) {
+    table.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Member</th>
+            <th>House</th>
+            <th>Amount due</th>
+            <th>Amount paid</th>
+            <th>Status</th>
+            <th>Paid on</th>
+            <th>Receipt</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${contributions
+            .map((contribution, index) => {
+              const badge =
+                contribution.status === "paid"
+                  ? `<span class="badge badge--verified">Paid</span>`
+                  : contribution.status === "partial"
+                  ? `<span class="badge badge--partial">Partial</span>`
+                  : `<span class="badge badge--overdue">Unpaid</span>`;
+
+              return `
+                <tr>
+                  <td>${index + 1}</td>
+                  <td>${escapeHtml(contribution.full_name)}</td>
+                  <td>${escapeHtml(contribution.house_number || "—")}</td>
+                  <td>${fmtMoney(contribution.amount_due)}</td>
+                  <td>${fmtMoney(contribution.amount_paid)}</td>
+                  <td>${badge}</td>
+                  <td>${
+                    contribution.paid_at ? fmtDate(contribution.paid_at) : "—"
+                  }</td>
+                  <td>${escapeHtml(contribution.last_receipt || "—")}</td>
+                </tr>
+              `;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    `;
   }
+
+  renderApprovals(details);
 }
 
-function currentRoleFor(d, uid) {
-  const s = d.all_signatories.find(x => x.resident_id === uid);
-  return s ? s.role : "Signatory";
+function currentRoleFor(details, userId) {
+  const signatories = Array.isArray(details.all_signatories)
+    ? details.all_signatories
+    : [];
+
+  const signatory = signatories.find((item) =>
+    sameId(item.resident_id, userId)
+  );
+
+  return signatory ? signatory.role : "Signatory";
 }
 
-/* ============================================================
-   ACTIONS
-   ============================================================ */
-async function approveDisbursement(d) {
-  const notes = prompt("Any note for the record? (optional)") || null;
-  try {
-    await authFetch(`/ahewa/events/${d.event.id}/approve-disbursement`, {
-      method: "POST",
-      body: JSON.stringify({ notes }),
-    });
-    toast("Approval recorded.");
-    await load();
-  } catch (err) {
-    alert("Could not record approval: " + err.message);
-  }
-}
+function renderApprovals(details) {
+  const element = document.getElementById("approvals-panel");
+  if (!element) return;
 
-async function markDisbursed(d) {
-  if (!confirm("Confirm that the funds have been disbursed to the affected member? This is a bookkeeping record — actual payment is external.")) return;
-  const notes = prompt("Disbursement notes? (optional)") || null;
-  try {
-    await authFetch(`/ahewa/events/${d.event.id}/mark-disbursed`, {
-      method: "POST",
-      body: JSON.stringify({ notes }),
-    });
-    toast("Marked as disbursed.");
-    await load();
-  } catch (err) {
-    alert("Could not mark disbursed: " + err.message);
-  }
-}
+  const signatories = Array.isArray(details.all_signatories)
+    ? details.all_signatories
+    : [];
 
-/* ============================================================
-   EXPORTS (Excel + PDF) — admin + signatory only
-   ============================================================ */
-function setupExports() {
-  const xlsx = document.getElementById("btn-export-xlsx");
-  const pdf = document.getElementById("btn-export-pdf");
-  const id = getEventId();
-  if (!xlsx || !pdf) return;
+  const approvals = Array.isArray(details.approvals) ? details.approvals : [];
 
-  xlsx.addEventListener("click", async () => {
-    try {
-      xlsx.disabled = true;
-      xlsx.textContent = "⏳ Preparing…";
-      if (!API && typeof window.discoverApiBase === "function") {
-        API = await window.discoverApiBase();
-      }
-      const token = localStorage.getItem("asc_token");
-      const res = await fetch(`${API}/ahewa/events/${id}/export.xlsx`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      await downloadBlob(res, `ahewa-event-${id}.xlsx`);
-    } catch (err) {
-      alert("Export failed: " + err.message);
-    } finally {
-      xlsx.disabled = false;
-      xlsx.textContent = "📥 Excel";
-    }
-  });
-
-  pdf.addEventListener("click", async () => {
-    try {
-      pdf.disabled = true;
-      pdf.textContent = "⏳ Preparing…";
-      if (!API && typeof window.discoverApiBase === "function") {
-        API = await window.discoverApiBase();
-      }
-      const token = localStorage.getItem("asc_token");
-      const res = await fetch(`${API}/ahewa/events/${id}/export.pdf`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      await downloadBlob(res, `ahewa-event-${id}.pdf`);
-    } catch (err) {
-      alert("Export failed: " + err.message);
-    } finally {
-      pdf.disabled = false;
-      pdf.textContent = "📄 PDF";
-    }
-  });
-}
-
-async function downloadBlob(res, filename) {
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
-/* ============================================================
-   MAIN LOAD
-   ============================================================ */
-async function load() {
-  const id = getEventId();
-  if (!id) {
-    document.body.innerHTML = "<p style='padding:40px;'>Invalid event id.</p>";
+  if (!signatories.length) {
+    element.innerHTML = `<div class="empty-state">No signatories designated.</div>`;
     return;
   }
 
-  try {
-    const d = await authFetch(`/ahewa/events/${id}`);
-    renderHeader(d);
+  const userId = currentUserId();
+  const role = currentUserRole();
+  const isResident = role === "resident";
 
-    if (d.access === "full") {
-      renderFullView(d);
-    } else {
-      renderLimitedView(d);
-    }
-  } catch (err) {
-    console.error("[ahewa-event] load failed:", err);
-    document.getElementById("event-header").innerHTML =
-      `<div class="empty-state" style="color:var(--clay);">Failed to load event: ${escapeHtml(err.message)}</div>`;
-  }
-}
+  const iAmSignatory =
+    isResident &&
+    signatories.some((item) => sameId(item.resident_id, userId));
 
-/* ============================================================
-   GALLERY
-   ============================================================ */
-let CAN_UPLOAD_PHOTOS = false;
-let PHOTOS = [];
+  const iAlreadyApproved =
+    isResident &&
+    approvals.some((item) => sameId(item.signatory_id, userId));
 
-async function loadPhotos() {
-  const id = getEventId();
-  if (!id) return;
+  const signatoryRows = signatories
+    .map((signatory) => {
+      const approval = approvals.find((item) =>
+        sameId(item.signatory_id, signatory.resident_id)
+      );
 
-  const grid = document.getElementById("gallery-grid");
-  try {
-    PHOTOS = await authFetch(`/ahewa/events/${id}/photos`);
-    renderGallery();
-  } catch (err) {
-    console.error("[ahewa] photo load failed:", err);
-    if (grid) grid.innerHTML = `<div class="empty-state" style="color:var(--clay);">Failed to load photos.</div>`;
-  }
-}
+      const isMe = isResident && sameId(signatory.resident_id, userId);
 
-function getCurrentUserId() {
-  try {
-    const token = localStorage.getItem("asc_token");
-    if (!token) return null;
-    return JSON.parse(atob(token.split(".")[1])).id || null;
-  } catch { return null; }
-}
-
-function currentRole() {
-  try {
-    const token = localStorage.getItem("asc_token");
-    if (!token) return null;
-    return JSON.parse(atob(token.split(".")[1])).role || null;
-  } catch { return null; }
-}
-
-function renderGallery() {
-  const grid = document.getElementById("gallery-grid");
-  if (!grid) return;
-
-  if (!PHOTOS.length) {
-    grid.innerHTML = `<div class="empty-state">No photos yet.${CAN_UPLOAD_PHOTOS ? " Click <b>Add photo</b> to share one." : ""}</div>`;
-    return;
-  }
-
-  const currentUserId = getCurrentUserId();
-  const isAdmin = currentRole() === "admin" || currentRole() === "super-admin";
-
-  grid.innerHTML = PHOTOS.map((p) => {
-    const canDelete = isAdmin || p.uploaded_by === currentUserId;
-    return `
-      <div class="ahewa-photo-card" data-photo-id="${p.id}">
-        <div class="ahewa-photo-thumb" data-photo-url="${escapeHtml(p.url)}" data-caption="${escapeHtml(p.caption || "")}">
-          <img src="${escapeHtml(p.url)}" alt="${escapeHtml(p.caption || "AHEWA event photo")}" loading="lazy" />
-        </div>
-        <div class="ahewa-photo-meta">
-          ${p.caption ? `<div class="ahewa-photo-caption">${escapeHtml(p.caption)}</div>` : ""}
-          <div class="ahewa-photo-sub">
-            ${escapeHtml(p.uploaded_by_name)} · ${fmtDate(p.uploaded_at)}
+      return `
+        <div class="signatory-pill"
+             style="border-left-color:${
+               approval ? "var(--teal)" : "var(--ochre)"
+             };">
+          <div class="signatory-pill_role">
+            ${escapeHtml(signatory.role)}${isMe ? " (you)" : ""}
+          </div>
+          <div class="signatory-pill_name">
+            ${escapeHtml(signatory.full_name)}
+          </div>
+          <div style="margin-top:6px;font-size:0.8rem;">
+            ${
+              approval
+                ? `<span style="color:var(--teal);font-weight:600;">
+                     Approved ${fmtDateTime(approval.approved_at)}
+                   </span>`
+                : `<span style="color:var(--ochre-dark);font-weight:600;">
+                     Awaiting approval
+                   </span>`
+            }
           </div>
         </div>
-        ${canDelete
-          ? `<button class="ahewa-photo-delete" data-delete-photo="${p.id}" title="Delete photo">×</button>`
-          : ""}
-      </div>
-    `;
-  }).join("");
+      `;
+    })
+    .join("");
 
-  grid.querySelectorAll(".ahewa-photo-thumb").forEach((el) => {
-    el.addEventListener("click", () => {
-      document.getElementById("lightbox-img").src = el.dataset.photoUrl;
-      document.getElementById("lightbox-caption").textContent = el.dataset.caption || "";
-      document.getElementById("modal-lightbox").classList.add("is-open");
-    });
-  });
+  const canApprove =
+    iAmSignatory && !iAlreadyApproved && !details.event.is_disbursed;
 
-  grid.querySelectorAll("[data-delete-photo]").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      if (!confirm("Delete this photo? This cannot be undone.")) return;
-      try {
-        await authFetch(`/ahewa/photos/${btn.dataset.deletePhoto}`, { method: "DELETE" });
-        toast("Photo deleted.");
-        await loadPhotos();
-      } catch (err) {
-        alert("Could not delete photo: " + err.message);
+  const canMarkDisbursed =
+    details.is_fully_approved &&
+    !details.event.is_disbursed &&
+    (role === "admin" || role === "super-admin");
+
+  element.innerHTML = `
+    <div class="signatories-strip" style="margin-bottom:20px;">
+      ${signatoryRows}
+    </div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;">
+      ${
+        canApprove
+          ? `<button class="btn btn--accent" id="btn-approve">
+               Approve disbursement (as
+               ${escapeHtml(currentRoleFor(details, userId))})
+             </button>`
+          : iAlreadyApproved && !details.event.is_disbursed
+          ? `<div class="notice" style="display:inline-block;padding:10px 16px;">
+               You have already approved. Waiting on the other signatories.
+             </div>`
+          : ""
       }
-    });
-  });
+
+      ${
+        canMarkDisbursed
+          ? `<button class="btn btn--primary" id="btn-mark-disbursed">
+               Mark as disbursed
+             </button>`
+          : ""
+      }
+
+      ${
+        details.event.is_disbursed
+          ? `<div class="notice" style="display:inline-block;padding:10px 16px;background:var(--teal-tint);color:var(--teal);">
+               Disbursed on ${fmtDate(details.event.disbursed_at)}
+             </div>`
+          : ""
+      }
+    </div>
+  `;
+
+  const approveButton = document.getElementById("btn-approve");
+  if (approveButton) {
+    approveButton.addEventListener("click", () => approveDisbursement(details));
+  }
+
+  const disbursedButton = document.getElementById("btn-mark-disbursed");
+  if (disbursedButton) {
+    disbursedButton.addEventListener("click", () => markDisbursed(details));
+  }
 }
 
-async function canUploadPhotosToThisEvent() {
-  if (currentRole() === "admin" || currentRole() === "super-admin") return true;
-  if (currentRole() !== "resident") return false;
-
-  const id = getEventId();
-  if (!id) return false;
+async function approveDisbursement(details) {
+  const notes = prompt("Any note for the record? (optional)") || null;
 
   try {
-    const d = await authFetch(`/ahewa/events/${id}`);
-    if (d.access === "limited" && d.my_contribution) return true;
-    if (d.access === "full" && d.is_signatory) return true;
-    return false;
-  } catch { return false; }
+    await authFetch(`/ahewa/events/${details.event.id}/approve-disbursement`, {
+      method: "POST",
+      body: JSON.stringify({ notes }),
+    });
+
+    if (typeof toast === "function") {
+      toast("Approval recorded.");
+    }
+    await loadEvent();
+  } catch (error) {
+    alert("Could not record approval: " + error.message);
+  }
 }
 
-function setupPhotoUpload() {
-  const modal = document.getElementById("modal-upload-photo");
-  const openBtn = document.getElementById("btn-upload-photo");
-  const closeBtn = document.getElementById("btn-cancel-photo");
-  const form = document.getElementById("form-upload-photo");
-  const status = document.getElementById("photo-upload-status");
+async function markDisbursed(details) {
+  const confirmed = confirm(
+    "Confirm that the funds have been disbursed to the affected member? " +
+      "This is a bookkeeping record — actual payment is external."
+  );
 
-  if (!openBtn) return;
+  if (!confirmed) return;
 
-  if (!CAN_UPLOAD_PHOTOS) {
-    openBtn.style.display = "none";
+  const notes = prompt("Disbursement notes? (optional)") || null;
+
+  try {
+    await authFetch(`/ahewa/events/${details.event.id}/mark-disbursed`, {
+      method: "POST",
+      body: JSON.stringify({ notes }),
+    });
+
+    if (typeof toast === "function") {
+      toast("Marked as disbursed.");
+    }
+    await loadEvent();
+  } catch (error) {
+    alert("Could not mark disbursed: " + error.message);
+  }
+}
+
+function renderPhotos(emptyMessage = "No photos uploaded yet.") {
+  const galleries = getPhotoGalleryElements();
+  if (!galleries.length) return;
+
+  const html =
+    !Array.isArray(PHOTOS) || !PHOTOS.length
+      ? `<div class="empty-state">${escapeHtml(emptyMessage)}</div>`
+      : `
+        <div class="photo-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;">
+          ${PHOTOS.map((photo) => {
+            const src = resolvePhotoSrc(photo);
+            const caption = typeof photo === "object" ? photo.caption || "" : "";
+            return `
+              <figure style="margin:0;">
+                ${
+                  src
+                    ? `<a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer">
+                         <img src="${escapeHtml(src)}"
+                              alt="${escapeHtml(caption || "Event photo")}"
+                              style="width:100%;height:140px;object-fit:cover;border-radius:8px;display:block;">
+                       </a>`
+                    : `<div class="empty-state">Image unavailable</div>`
+                }
+                ${
+                  caption
+                    ? `<figcaption style="font-size:0.8rem;color:var(--ink-70);margin-top:4px;">
+                         ${escapeHtml(caption)}
+                       </figcaption>`
+                    : ""
+                }
+              </figure>
+            `;
+          }).join("")}
+        </div>
+      `;
+
+  for (const gallery of galleries) {
+    gallery.innerHTML = html;
+  }
+}
+
+async function loadPhotos(eventId, details = null) {
+  const embedded = Array.isArray(details?.photos)
+    ? details.photos
+    : Array.isArray(details?.event?.photos)
+    ? details.event.photos
+    : null;
+
+  if (embedded) {
+    PHOTOS = embedded;
+    renderPhotos();
     return;
   }
-  openBtn.style.display = "inline-flex";
 
-  openBtn.addEventListener("click", () => {
-    modal.classList.add("is-open");
-    form.reset();
-    status.style.display = "none";
-  });
-  closeBtn.addEventListener("click", () => modal.classList.remove("is-open"));
-  modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.classList.remove("is-open");
-  });
+  try {
+    const data = await authFetch(
+      `/ahewa/events/${encodeURIComponent(eventId)}/photos`
+    );
+    console.log("[ahewa-event] photos response:", data);
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
+    PHOTOS = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.photos)
+      ? data.photos
+      : Array.isArray(data?.data)
+      ? data.data
+      : [];
 
-    const fileInput = document.getElementById("photo-file");
-    const captionInput = document.getElementById("photo-caption");
-    const btn = document.getElementById("btn-submit-photo");
+    renderPhotos();
+  } catch (error) {
+    console.warn("[ahewa-event] photos fetch error:", error);
+    PHOTOS = [];
+    renderPhotos("No photos uploaded yet.");
+  }
+}
 
-    if (!fileInput.files.length) return;
-    const file = fileInput.files[0];
+async function downloadBlob(response, filename) {
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
 
-    if (file.size > 5 * 1024 * 1024) {
-      status.style.display = "block";
-      status.style.background = "var(--clay-tint)";
-      status.style.color = "var(--clay)";
-      status.textContent = "File is too large. Max 5 MB.";
-      return;
-    }
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 
-    const fd = new FormData();
-    fd.append("photo", file);
-    if (captionInput.value.trim()) fd.append("caption", captionInput.value.trim());
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
-    btn.disabled = true;
-    btn.textContent = "Uploading…";
-    status.style.display = "block";
-    status.style.background = "var(--teal-tint)";
-    status.style.color = "var(--teal)";
-    status.textContent = "Uploading photo…";
+async function exportEvent(format, button, originalLabel) {
+  const id = getEventId();
+
+  if (!id) {
+    alert("Invalid event ID.");
+    return;
+  }
+
+  try {
+    button.disabled = true;
+    button.textContent = "Preparing…";
 
     if (!API && typeof window.discoverApiBase === "function") {
       API = await window.discoverApiBase();
     }
-    const token = localStorage.getItem("asc_token");
-    const id = getEventId();
 
-    try {
-      const res = await fetch(`${API}/ahewa/events/${id}/photos`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: fd,
-      });
-      if (!res.ok) {
-        const txt = await res.text().catch(() => "");
-        throw new Error(`HTTP ${res.status}: ${txt}`);
-      }
-
-      toast("Photo uploaded.");
-      modal.classList.remove("is-open");
-      await loadPhotos();
-    } catch (err) {
-      status.style.background = "var(--clay-tint)";
-      status.style.color = "var(--clay)";
-      status.textContent = "Upload failed: " + err.message;
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Upload";
+    if (!API) {
+      throw new Error("The API base URL has not been discovered.");
     }
-  });
+
+    const token = localStorage.getItem("asc_token");
+    const response = await fetch(
+      `${API}/ahewa/events/${encodeURIComponent(id)}/export.${format}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token || ""}`,
+        },
+      }
+    );
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`HTTP ${response.status}: ${text || response.statusText}`);
+    }
+
+    await downloadBlob(response, `ahewa-event-${id}.${format}`);
+  } catch (error) {
+    alert("Export failed: " + error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = originalLabel;
+  }
 }
 
-function setupLightbox() {
-  const modal = document.getElementById("modal-lightbox");
-  const closeBtn = document.getElementById("btn-lightbox-close");
-  if (!modal || !closeBtn) return;
-  closeBtn.addEventListener("click", () => modal.classList.remove("is-open"));
-  modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.classList.remove("is-open");
-  });
+function setupExports() {
+  const xlsx = document.getElementById("btn-export-xlsx");
+  const pdf = document.getElementById("btn-export-pdf");
+
+  if (xlsx) {
+    xlsx.addEventListener("click", () => exportEvent("xlsx", xlsx, "Excel"));
+  }
+
+  if (pdf) {
+    pdf.addEventListener("click", () => exportEvent("pdf", pdf, "PDF"));
+  }
+}
+
+function clearLoadingPlaceholders(messageHtml) {
+  const contribTable = document.getElementById("contrib-table");
+  if (contribTable && contribTable.textContent.includes("Loading")) {
+    contribTable.innerHTML = messageHtml;
+  }
+
+  const approvals = document.getElementById("approvals-panel");
+  if (approvals && approvals.textContent.includes("Loading")) {
+    approvals.innerHTML = messageHtml;
+  }
+
+  renderPhotos("No photos available.");
+}
+
+async function loadEvent() {
+  const id = getEventId();
+
+  if (!id) {
+    const header = document.getElementById("event-header");
+    if (header) {
+      header.innerHTML = `
+        <div class="empty-state" style="color:var(--clay);">
+          Invalid event ID. Open this page from
+          <a href="ahewa-events.html">AHEWA Events</a>
+          by clicking <b>View</b>.
+        </div>
+      `;
+    }
+    clearLoadingPlaceholders(
+      `<div class="empty-state">No event selected.</div>`
+    );
+    return false;
+  }
+
+  try {
+    const details = await authFetch(
+      `/ahewa/events/${encodeURIComponent(id)}`
+    );
+
+    if (!details || !details.event) {
+      throw new Error("The server returned an invalid event response.");
+    }
+
+    CAN_UPLOAD_PHOTOS = Boolean(details.can_upload_photos);
+
+    renderHeader(details);
+
+    if (details.access === "full") {
+      renderFullView(details);
+    } else {
+      renderLimitedView(details);
+    }
+
+    await loadPhotos(id, details);
+    return true;
+  } catch (error) {
+    console.error("[ahewa-event] load failed:", error);
+
+    const header = document.getElementById("event-header");
+    if (header) {
+      header.innerHTML = `
+        <div class="empty-state" style="color:var(--clay);">
+          Failed to load event: ${escapeHtml(error.message)}
+        </div>
+      `;
+    }
+    clearLoadingPlaceholders(
+      `<div class="empty-state" style="color:var(--clay);">Could not load details.</div>`
+    );
+    return false;
+  }
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-  if (typeof requireAuth === "function" && !requireAuth()) return;
+  normalizeBackButton();
+
+  if (typeof requireAuth === "function" && !requireAuth()) {
+    return;
+  }
+
   setupExports();
-  setupLightbox();
-
-  await load();
-
-  CAN_UPLOAD_PHOTOS = await canUploadPhotosToThisEvent();
-
-  setupPhotoUpload();
-  await loadPhotos();
+  await loadEvent();
+  normalizeBackButton();
 });

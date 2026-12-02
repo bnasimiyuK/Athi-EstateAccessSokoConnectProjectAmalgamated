@@ -446,7 +446,32 @@ const Api = {
   },
 
   /* ---------- Categories ---------- */
-  getCategories: () => request(`/categories`),
+  /* ---------- Categories ---------- */
+getCategories: () =>
+  request(`/categories`),
+
+createCategory: (payload) =>
+  request(`/categories`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+
+updateCategory: (id, patch) =>
+  request(`/categories/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  }),
+
+deleteCategory: (id) =>
+  request(`/categories/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  }),
+
+bulkUpdateCategoryIcons: (updates) =>
+  request(`/categories/bulk-icons`, {
+    method: "POST",
+    body: JSON.stringify({ updates }),
+  }),
 
   /* ---------- Providers ---------- */
   getProviders: (params = {}) =>

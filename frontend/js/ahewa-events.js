@@ -1,97 +1,174 @@
 /* ============================================================
-   ahewa-events.js — AHEWA Events list page
-   Shows all welfare events with filters + create modal.
+   ahewa-events.js — AHEWA events list
    ============================================================ */
 
-/* API base is resolved asynchronously by api.js at page load.
-   Store it in this module-local variable once discovery finishes. */
 let API = null;
 if (window.__apiReady) {
-  window.__apiReady.then((base) => { API = base; });
+  window.__apiReady.then((base) => {
+    API = base;
+  });
 }
 
-function escapeHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+let ALL_EVENTS = [];
+let ALL_MEMBERS = [];
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
-function fmtDate(iso) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-KE", { year: "numeric", month: "short", day: "numeric" });
+function fmtDate(value) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleDateString("en-KE", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
 }
 
-function fmtMoney(n) {
-  return "KSh " + Number(n || 0).toLocaleString();
+function fmtMoney(value) {
+  return "KSh " + Number(value || 0).toLocaleString("en-KE");
 }
 
 async function authFetch(path, options = {}) {
-  // Wait for discovery on first call if it hasn't finished yet.
   if (!API && typeof window.discoverApiBase === "function") {
     API = await window.discoverApiBase();
   }
 
-  const token = localStorage.getItem("asc_token");
-  const headers = {
-    "Content-Type": "application/json",
-    Authorization: "Bearer " + (token || ""),
-    ...(options.headers || {}),
-  };
-  const res = await fetch(API + path, { ...options, headers });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  if (!API) {
+    throw new Error("The API base URL has not been discovered.");
   }
-  return res.json();
+
+  const token = localStorage.getItem("asc_token");
+
+  const response = await fetch(API + path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + (token || ""),
+      ...(options.headers || {}),
+    },
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`HTTP ${response.status}: ${text || response.statusText}`);
+  }
+
+  if (response.status === 204) return null;
+  return response.json();
 }
 
 function currentRole() {
   try {
     const token = localStorage.getItem("asc_token");
     if (!token) return null;
-    const payload = JSON.parse(atob(token.split(".")[1]));
+
+    const parts = token.split(".");
+    if (parts.length < 2) return null;
+
+    const payload = JSON.parse(atob(parts[1]));
     return payload.role || null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
-/* ---------------- state ---------------- */
-let ALL_EVENTS = [];
-let ALL_MEMBERS = [];
+function getEventId(event) {
+  if (!event || typeof event !== "object") return null;
 
-/* ---------------- filters ---------------- */
+  const raw =
+    event.id ??
+    event.event_id ??
+    event.welfare_event_id ??
+    event.eventId ??
+    event.ID ??
+    event.event?.id ??
+    null;
+
+  if (raw == null || String(raw).trim() === "") return null;
+  return String(raw).trim();
+}
+
+function openEventDetail(eventId) {
+  const id = String(eventId).trim();
+  sessionStorage.setItem("ahewa_selected_event_id", id);
+
+  const url = new URL("ahewa-event.html", window.location.href);
+  url.searchParams.set("id", id);
+  window.location.assign(url.toString());
+}
+
 function applyFilters(events) {
-  const status = document.getElementById("filter-status").value;
-  const q = (document.getElementById("filter-search").value || "").toLowerCase().trim();
+  const statusSelect = document.getElementById("filter-status");
+  const searchInput = document.getElementById("filter-search");
 
-  return events.filter((e) => {
-    if (status) {
-      if (status === "open" && (e.is_disbursed || e.approvals_count >= 3)) return false;
-      if (status === "approved" && (!(e.approvals_count >= 3) || e.is_disbursed)) return false;
-      if (status === "disbursed" && !e.is_disbursed) return false;
+  const status = statusSelect ? statusSelect.value : "";
+  const query = String(searchInput ? searchInput.value : "")
+    .toLowerCase()
+    .trim();
+
+  return events.filter((event) => {
+    const approved = Number(event.approvals_count || 0) >= 3;
+
+    if (status === "open" && (event.is_disbursed || approved)) {
+      return false;
     }
-    if (q) {
-      const hay = (e.event_title + " " + e.affected_member_name).toLowerCase();
-      if (!hay.includes(q)) return false;
+
+    if (status === "approved" && (!approved || event.is_disbursed)) {
+      return false;
     }
+
+    if (status === "disbursed" && !event.is_disbursed) {
+      return false;
+    }
+
+    if (query) {
+      const searchable =
+        String(event.event_title || "") +
+        " " +
+        String(event.affected_member_name || "") +
+        " " +
+        String(event.affected_member_house || "");
+
+      if (!searchable.toLowerCase().includes(query)) {
+        return false;
+      }
+    }
+
     return true;
   });
 }
 
-/* ---------------- render events ---------------- */
 function renderEvents() {
-  const el = document.getElementById("events-table-wrap");
-  const events = applyFilters(ALL_EVENTS);
+  const element = document.getElementById("events-table-wrap");
+  if (!element) return;
 
   if (!ALL_EVENTS.length) {
-    el.innerHTML = `<div class="empty-state">No welfare events yet. Click "Create welfare event" to start.</div>`;
-    return;
-  }
-  if (!events.length) {
-    el.innerHTML = `<div class="empty-state">No events match your filters.</div>`;
+    element.innerHTML =
+      `<div class="empty-state">
+        No welfare events yet. Click "Create welfare event" to start.
+      </div>`;
     return;
   }
 
-  el.innerHTML = `
+  const events = applyFilters(ALL_EVENTS);
+
+  if (!events.length) {
+    element.innerHTML =
+      `<div class="empty-state">No events match your filters.</div>`;
+    return;
+  }
+
+  element.innerHTML = `
     <table>
       <thead>
         <tr>
@@ -107,181 +184,339 @@ function renderEvents() {
         </tr>
       </thead>
       <tbody>
-        ${events.map((e) => {
-          const expected = Number(e.expected || 0);
-          const collected = Number(e.collected || 0);
-          const pct = expected ? Math.round((collected / expected) * 100) : 0;
-          const typeLabel = e.event_type === "PRINCIPAL" ? "Principal" : "Dependant";
-          const statusBadge = e.is_disbursed
-            ? `<span class="badge" style="background:#d1fae5;color:#065f46;">Disbursed</span>`
-            : (e.approvals_count >= 3
-              ? `<span class="badge" style="background:#fef3c7;color:#92400e;">Approved</span>`
-              : `<span class="badge badge--pending">Open</span>`);
+        ${events
+          .map((event) => {
+            const eventId = getEventId(event);
 
-          return `
-            <tr class="clickable-row" data-href="ahewa-event.html?id=${e.id}" style="cursor:pointer;">
-              <td>${fmtDate(e.event_date)}</td>
-              <td>${escapeHtml(e.event_title)}</td>
-              <td>${escapeHtml(e.affected_member_name)} <span class="meta">(${escapeHtml(e.affected_member_house || "—")})</span></td>
-              <td>${typeLabel}</td>
-              <td>${fmtMoney(e.contribution_amount)}</td>
-              <td>${e.members_paid} / ${e.members_billed}</td>
-              <td>${fmtMoney(collected)} <span class="meta">of ${fmtMoney(expected)} (${pct}%)</span></td>
-              <td>${statusBadge}</td>
-              <td><a class="btn btn--ghost btn--small" href="ahewa-event.html?id=${e.id}">View →</a></td>
-            </tr>
-          `;
-        }).join("")}
+            if (!eventId) {
+              console.error("[ahewa-events] Event object has no ID:", event);
+              return "";
+            }
+
+            const detailHref =
+              "ahewa-event.html?id=" + encodeURIComponent(eventId);
+
+            const expected = Number(event.expected || 0);
+            const collected = Number(event.collected || 0);
+            const percentage =
+              expected > 0 ? Math.round((collected / expected) * 100) : 0;
+
+            const typeLabel =
+              event.event_type === "PRINCIPAL" ? "Principal" : "Dependant";
+
+            let statusBadge = `<span class="badge badge--pending">Open</span>`;
+
+            if (event.is_disbursed) {
+              statusBadge =
+                `<span class="badge" style="background:#d1fae5;color:#065f46;">
+                  Disbursed
+                </span>`;
+            } else if (Number(event.approvals_count || 0) >= 3) {
+              statusBadge =
+                `<span class="badge" style="background:#fef3c7;color:#92400e;">
+                  Approved
+                </span>`;
+            }
+
+            return `
+              <tr class="clickable-row"
+                  data-event-id="${escapeHtml(eventId)}"
+                  style="cursor:pointer;">
+                <td>${fmtDate(event.event_date)}</td>
+                <td>${escapeHtml(event.event_title)}</td>
+                <td>
+                  ${escapeHtml(event.affected_member_name)}
+                  <span class="meta">
+                    (${escapeHtml(event.affected_member_house || "—")})
+                  </span>
+                </td>
+                <td>${typeLabel}</td>
+                <td>${fmtMoney(event.contribution_amount)}</td>
+                <td>
+                  ${Number(event.members_paid || 0)} /
+                  ${Number(event.members_billed || 0)}
+                </td>
+                <td>
+                  ${fmtMoney(collected)}
+                  <span class="meta">
+                    of ${fmtMoney(expected)} (${percentage}%)
+                  </span>
+                </td>
+                <td>${statusBadge}</td>
+                <td>
+                  <a class="btn btn--ghost btn--small"
+                     href="${escapeHtml(detailHref)}"
+                     data-view-event="${escapeHtml(eventId)}">
+                    View →
+                  </a>
+                </td>
+              </tr>
+            `;
+          })
+          .join("")}
       </tbody>
     </table>
   `;
 
-  el.querySelectorAll(".clickable-row").forEach((row) => {
-    row.addEventListener("click", (ev) => {
-      if (ev.target.closest("a")) return;
-      window.location.href = row.dataset.href;
+  element.querySelectorAll(".clickable-row").forEach((row) => {
+    row.addEventListener("click", (clickEvent) => {
+      if (clickEvent.target.closest("a")) return;
+      const eventId = row.dataset.eventId;
+      if (eventId) {
+        openEventDetail(eventId);
+      }
+    });
+  });
+
+  element.querySelectorAll("[data-view-event]").forEach((link) => {
+    link.addEventListener("click", (clickEvent) => {
+      clickEvent.preventDefault();
+      clickEvent.stopPropagation();
+      const eventId = link.dataset.viewEvent;
+      if (eventId) {
+        openEventDetail(eventId);
+      }
     });
   });
 }
 
-/* ---------------- create event modal ---------------- */
+function todayIso() {
+  const date = new Date();
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function setupCreateModal() {
   const modal = document.getElementById("modal-new-event");
-  const openBtn = document.getElementById("btn-new-event");
-  const closeBtn = document.getElementById("btn-cancel-event");
+  const openButton = document.getElementById("btn-new-event");
+  const closeButton = document.getElementById("btn-cancel-event");
   const form = document.getElementById("form-new-event");
-  const affectedSel = document.getElementById("ev-affected");
-  const typeSel = document.getElementById("ev-type");
+  const affectedSelect = document.getElementById("ev-affected");
+  const typeSelect = document.getElementById("ev-type");
   const titleInput = document.getElementById("ev-title");
   const dateInput = document.getElementById("ev-date");
   const preview = document.getElementById("ev-preview");
 
-  // Hide "Create" button for non-admins
-  if (currentRole() !== "admin" && currentRole() !== "super-admin") {
-    openBtn.style.display = "none";
+  if (
+    !modal ||
+    !openButton ||
+    !closeButton ||
+    !form ||
+    !affectedSelect ||
+    !typeSelect ||
+    !titleInput ||
+    !dateInput ||
+    !preview
+  ) {
     return;
   }
 
-  affectedSel.innerHTML =
+  const role = currentRole();
+  if (role !== "admin" && role !== "super-admin") {
+    openButton.style.display = "none";
+    return;
+  }
+
+  affectedSelect.innerHTML =
     `<option value="">Select AHEWA member…</option>` +
-    ALL_MEMBERS.map((m) => `<option value="${m.id}">${escapeHtml(m.full_name)} — ${escapeHtml(m.house_number || "—")}</option>`).join("");
+    ALL_MEMBERS.map(
+      (member) => `
+      <option value="${escapeHtml(member.id)}">
+        ${escapeHtml(member.full_name)} —
+        ${escapeHtml(member.house_number || "—")}
+      </option>
+    `
+    ).join("");
 
-  dateInput.value = new Date().toISOString().slice(0, 10);
+  dateInput.value = todayIso();
 
-  openBtn.addEventListener("click", () => {
-    modal.classList.add("is-open");
+  openButton.addEventListener("click", () => {
     form.reset();
-    dateInput.value = new Date().toISOString().slice(0, 10);
+    dateInput.value = todayIso();
+    titleInput.dataset.autofilled = "0";
     preview.style.display = "none";
-    loadAll();
+    modal.classList.add("is-open");
   });
 
-  closeBtn.addEventListener("click", () => modal.classList.remove("is-open"));
-  modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.classList.remove("is-open");
+  closeButton.addEventListener("click", () => {
+    modal.classList.remove("is-open");
+  });
+
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) {
+      modal.classList.remove("is-open");
+    }
   });
 
   function updatePreview() {
-    const affectedId = parseInt(affectedSel.value, 10);
-    const type = typeSel.value;
-    if (!affectedId || !type) { preview.style.display = "none"; return; }
+    const affectedId = parseInt(affectedSelect.value, 10);
+    const eventType = typeSelect.value;
 
-    const amount = type === "PRINCIPAL" ? 2 : 1;
-    const billingCount = ALL_MEMBERS.length - 1;
+    if (!affectedId || !eventType) {
+      preview.style.display = "none";
+      return;
+    }
+
+    const amount =
+      eventType === "PRINCIPAL" ? 1200 : eventType === "DEPENDANT" ? 700 : 0;
+
+    if (!amount) {
+      preview.style.display = "none";
+      return;
+    }
+
+    const billingCount = Math.max(0, ALL_MEMBERS.length - 1);
     const total = amount * billingCount;
-    const affectedName = affectedSel.options[affectedSel.selectedIndex].textContent;
+
+    const selectedOption =
+      affectedSelect.options[affectedSelect.selectedIndex];
+
+    const affectedName = selectedOption
+      ? selectedOption.textContent.trim()
+      : "Affected member";
 
     if (!titleInput.value || titleInput.dataset.autofilled === "1") {
-      const firstName = affectedName.split(" — ")[0];
+      const firstName = affectedName.split(" — ")[0].trim();
       titleInput.value = `AHEWA Welfare contributions update for ${firstName}`;
       titleInput.dataset.autofilled = "1";
     }
 
     preview.style.display = "block";
-    preview.innerHTML = `
-      <b>Preview:</b> ${billingCount} members billed × ${fmtMoney(amount)} =
-      <b>${fmtMoney(total)}</b> expected.
-      <br><small>Affected member (${escapeHtml(affectedName)}) is excluded.</small>
-    `;
+    preview.innerHTML =
+      `<b>Preview:</b> ${billingCount} members billed × ` +
+      `${fmtMoney(amount)} = <b>${fmtMoney(total)}</b> expected.` +
+      `<br><small>Affected member (${escapeHtml(affectedName)}) is excluded.</small>`;
   }
 
-  affectedSel.addEventListener("change", updatePreview);
-  typeSel.addEventListener("change", updatePreview);
-  titleInput.addEventListener("input", () => { titleInput.dataset.autofilled = "0"; });
+  affectedSelect.addEventListener("change", updatePreview);
+  typeSelect.addEventListener("change", updatePreview);
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const btn = document.getElementById("btn-submit-event");
-    btn.disabled = true;
-    btn.textContent = "Creating…";
+  titleInput.addEventListener("input", () => {
+    titleInput.dataset.autofilled = "0";
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const submitButton = document.getElementById("btn-submit-event");
+    if (!submitButton) return;
+
+    const originalText = submitButton.textContent;
+    submitButton.disabled = true;
+    submitButton.textContent = "Creating…";
 
     try {
+      const descriptionInput = document.getElementById("ev-description");
+
       const payload = {
-        affected_member_id: parseInt(affectedSel.value, 10),
-        event_type: typeSel.value,
+        affected_member_id: parseInt(affectedSelect.value, 10),
+        event_type: typeSelect.value,
         event_title: titleInput.value.trim(),
-        description: document.getElementById("ev-description").value.trim() || null,
+        description: descriptionInput
+          ? descriptionInput.value.trim() || null
+          : null,
         event_date: dateInput.value,
       };
 
-      const r = await authFetch("/ahewa/events", {
+      const result = await authFetch("/ahewa/events", {
         method: "POST",
         body: JSON.stringify(payload),
       });
 
-      toast(`Event created — ${r.members_billed} members billed, ${fmtMoney(r.total_expected)} expected.`);
+      if (typeof toast === "function") {
+        toast(
+          `Event created — ${result.members_billed} members billed, ` +
+            `${fmtMoney(result.total_expected)} expected.`
+        );
+      }
+
       modal.classList.remove("is-open");
       await loadAll();
-    } catch (err) {
-      console.error("[ahewa-events] create failed:", err);
-      alert("Could not create event: " + err.message);
+    } catch (error) {
+      console.error("[ahewa-events] create failed:", error);
+      alert("Could not create event: " + error.message);
     } finally {
-      btn.disabled = false;
-      btn.textContent = "Create & invoice members";
+      submitButton.disabled = false;
+      submitButton.textContent = originalText || "Create & invoice members";
     }
   });
 }
 
-/* ---------------- load ---------------- */
 async function loadAll() {
+  const element = document.getElementById("events-table-wrap");
+
+  if (element) {
+    element.innerHTML = `<div class="empty-state">Loading welfare events…</div>`;
+  }
+
   try {
     const [events, members] = await Promise.all([
       authFetch("/ahewa/events"),
       authFetch("/ahewa/members"),
     ]);
-    ALL_EVENTS = events;
-    ALL_MEMBERS = members;
+
+    ALL_EVENTS = Array.isArray(events)
+      ? events
+      : Array.isArray(events?.events)
+      ? events.events
+      : [];
+    ALL_MEMBERS = Array.isArray(members)
+      ? members
+      : Array.isArray(members?.members)
+      ? members.members
+      : [];
+
     renderEvents();
-  } catch (err) {
-    console.error("[ahewa-events] load failed:", err);
-    document.getElementById("events-table-wrap").innerHTML =
-      `<div class="empty-state" style="color:var(--clay);">Failed to load: ${escapeHtml(err.message)}</div>`;
+  } catch (error) {
+    console.error("[ahewa-events] load failed:", error);
+
+    if (element) {
+      element.innerHTML =
+        `<div class="empty-state" style="color:var(--clay);">
+          Failed to load: ${escapeHtml(error.message)}
+        </div>`;
+    }
   }
 }
 
-/* ---------------- init ---------------- */
 document.addEventListener("DOMContentLoaded", async () => {
-  if (typeof requireAuth === "function" && !requireAuth()) return;
+  if (typeof requireAuth === "function" && !requireAuth()) {
+    return;
+  }
 
   await loadAll();
   setupCreateModal();
 
-  document.getElementById("events-filter").addEventListener("submit", (e) => {
-    e.preventDefault();
-    renderEvents();
-  });
+  const filterForm = document.getElementById("events-filter");
+  if (filterForm) {
+    filterForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      renderEvents();
+    });
+  }
 
-  document.getElementById("filter-status").addEventListener("change", renderEvents);
+  const statusFilter = document.getElementById("filter-status");
+  if (statusFilter) {
+    statusFilter.addEventListener("change", renderEvents);
+  }
 
-  let timer = null;
-  document.getElementById("filter-search").addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(renderEvents, 200);
-  });
+  const searchInput = document.getElementById("filter-search");
+  let searchTimer = null;
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(renderEvents, 200);
+    });
+  }
 
-  document.getElementById("filter-clear").addEventListener("click", () => {
-    document.getElementById("filter-status").value = "";
-    document.getElementById("filter-search").value = "";
-    renderEvents();
-  });
+  const clearButton = document.getElementById("filter-clear");
+  if (clearButton) {
+    clearButton.addEventListener("click", () => {
+      if (statusFilter) statusFilter.value = "";
+      if (searchInput) searchInput.value = "";
+      renderEvents();
+    });
+  }
 });
