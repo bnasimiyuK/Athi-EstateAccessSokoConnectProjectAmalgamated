@@ -156,7 +156,10 @@ async function pollStkStatus(checkoutRequestId, maxMs) {
   return { status: "timeout" };
 }
 
-function askForPaymentPhone() {
+async function askForPaymentPhone() {
+  if (window.UiKit && UiKit.askPhone) {
+    return UiKit.askPhone({ title: "Pay with M-Pesa", confirmLabel: "Send prompt" });
+  }
   const entered = window.prompt("M-Pesa number to receive the payment prompt.\nLeave blank to use your registered number:", "");
   if (entered === null) return null;
   const normalized = normalizeKenyanPhone(entered.trim());
@@ -169,7 +172,7 @@ function askForPaymentPhone() {
 
 async function payInvoice(invoiceId, amount, button) {
   const originalLabel = button.innerHTML;
-  const phone = askForPaymentPhone();
+  const phone = await askForPaymentPhone();
   if (phone === null) return;
 
   button.disabled = true;
@@ -304,11 +307,11 @@ async function loadInvoices() {
           const due = Number(invoice.amountDue || 0);
           const paid = Number(invoice.amountPaid || 0);
           const remaining = due - paid;
-          
+
           // If there is money left to pay, it is Unpaid/Partial, regardless of DB status
           let actualStatus = String(invoice.status || "unpaid").toLowerCase();
           if (remaining > 0) {
-              actualStatus = (paid > 0) ? "partial" : "unpaid"; 
+              actualStatus = (paid > 0) ? "partial" : "unpaid";
           } else if (remaining <= 0 && due > 0) {
               actualStatus = "paid";
           }
@@ -436,7 +439,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       }
 
       const items = checked.map(function (checkbox) {
-        return checkbox.dataset.item.split("-")[0]; 
+        return checkbox.dataset.item.split("-")[0];
       });
 
       const eventItem = checked.find(function (checkbox) {

@@ -1,16 +1,82 @@
 /* ============================================================
    booking-pay.js — M-Pesa payments and booking receipts
 
-   Include after api.js and before dashboard.js.
+   Include after api.js and ui-kit.js, and before dashboard.js.
 
    Receipts are generated only from booking data returned by the
    authenticated bookings API. A receipt button is shown only
    when the backend says paymentStatus === "paid".
+
+   UX notes:
+   - Uses UiKit dialogs/toasts (falls back to alert/prompt if ui-kit.js
+     is not loaded).
+   - Payment shows a live progress dialog instead of a blocking alert.
+   - When a payment is confirmed the page is NOT reloaded. A cancelable
+     "bookingpay:paid" event is fired on document; a dashboard can listen,
+     refresh its own rows and call event.preventDefault(). If nobody
+     handles it, the pay button is swapped for the paid badge in place.
    ============================================================ */
 (function () {
   "use strict";
 
   const bookingCache = new Map();
+
+  const POLL_INTERVAL_MS = 4000;
+  const POLL_WINDOW_MS = 80000;
+
+  /* ---------- notifications / dialogs (with graceful fallbacks) ---------- */
+
+  function notify(message, type) {
+    if (window.UiKit && typeof window.UiKit.toast === "function") {
+      window.UiKit.toast(message, type || "info");
+      return;
+    }
+    window.alert(message);
+  }
+
+  async function askPhoneNumber(booking) {
+    if (window.UiKit && typeof window.UiKit.askPhone === "function") {
+      return window.UiKit.askPhone({
+        title: "Pay with M-Pesa",
+        lead:
+          "Enter the Safaricom number that will receive the PIN prompt" +
+          (booking && booking.amount ? " for " + money(booking.amount) + "." : "."),
+        blankHint: "Leave blank to use the number on your booking.",
+        confirmLabel: "Send prompt",
+      });
+    }
+
+    const entered = window.prompt(
+      "M-Pesa number to charge (leave blank to use your booking number):",
+      ""
+    );
+    return entered === null ? null : entered.trim();
+  }
+
+  async function askAmount(title, label, existingAmount) {
+    if (window.UiKit && typeof window.UiKit.askAmount === "function") {
+      return window.UiKit.askAmount({
+        title: title,
+        label: label,
+        initial: existingAmount || "",
+        min: 1,
+        max: 150000,
+      });
+    }
+
+    const value = window.prompt(label, existingAmount || "");
+    if (value === null) return null;
+
+    const amount = Number(String(value).replace(/,/g, ""));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 150000) {
+      window.alert("Enter an amount between 1 and 150,000.");
+      return null;
+    }
+
+    return amount;
+  }
+
+  /* ---------- API ---------- */
 
   function apiRoot() {
     const configured = String(
@@ -96,6 +162,8 @@
     return data;
   }
 
+  /* ---------- formatting helpers ---------- */
+
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, function (character) {
       const replacements = {
@@ -140,6 +208,8 @@
     });
   }
 
+  /* ---------- row HTML builders ---------- */
+
   function buttonHtml(booking) {
     if (!booking || typeof booking !== "object") return "";
 
@@ -160,7 +230,9 @@
           '<button class="btn btn--ghost btn--small" ' +
             'type="button" data-view-receipt="' +
             escapeHtml(id) +
-          '">View receipt</button>' +
+          '">View receipt</button> ' +
+          '<button class="btn btn--ghost btn--small" type="button" ' +
+            'data-resend-receipt="' + escapeHtml(id) + '">Resend receipt</button>' +
         "</div>"
       );
     }
@@ -201,6 +273,55 @@
         : "")
     );
   }
+
+  /* Vendor-side payment cell + actions for paid bookings.
+     Use in the vendor dashboard row instead of the plain "PAID ..." text:
+       BookingPay.vendorPaidHtml(booking)  -> returns "" if not paid */
+  function vendorPaidHtml(booking) {
+    if (!booking || typeof booking !== "object") return "";
+    if (booking.paymentStatus !== "paid") return "";
+
+    const id = safeBookingId(booking.id || booking._id);
+    if (!id) return "";
+
+    bookingCache.set(id, booking);
+
+    return (
+      '<div class="pay-paid-actions">' +
+        '<span class="badge badge--ok">Paid ' +
+        escapeHtml(money(booking.amount)) +
+        (booking.mpesaReceipt
+          ? " · " + escapeHtml(booking.mpesaReceipt)
+          : "") +
+        "</span> " +
+        '<button class="btn btn--ghost btn--small" type="button" ' +
+          'data-view-receipt="' + escapeHtml(id) + '">View receipt</button> ' +
+        '<button class="btn btn--ghost btn--small" type="button" ' +
+          'data-resend-receipt="' + escapeHtml(id) + '">Resend receipt</button>' +
+      "</div>"
+    );
+  }
+
+  /* Buttons only (no badge), for table Action columns where the
+     Payment column already shows the paid amount. "" if not paid. */
+  function receiptButtonsHtml(booking) {
+    if (!booking || typeof booking !== "object") return "";
+    if (booking.paymentStatus !== "paid") return "";
+
+    const id = safeBookingId(booking.id || booking._id);
+    if (!id) return "";
+
+    bookingCache.set(id, booking);
+
+    return (
+      '<button class="btn btn--ghost btn--small" type="button" ' +
+        'data-view-receipt="' + escapeHtml(id) + '">View receipt</button>' +
+      '<button class="btn btn--ghost btn--small" type="button" ' +
+        'data-resend-receipt="' + escapeHtml(id) + '">Resend receipt</button>'
+    );
+  }
+
+  /* ---------- receipt ---------- */
 
   function receiptDocument(booking) {
     const id = safeBookingId(booking.id || booking._id);
@@ -498,21 +619,43 @@
 </html>`;
   }
 
+  /* Pop-up blockers (and some Android WebViews) block window.open.
+     Fall back to showing the receipt inside a dialog. */
+  function showReceiptInDialog(booking) {
+    const frame = document.createElement("iframe");
+    frame.title = "Payment receipt";
+    frame.setAttribute("sandbox", "allow-modals allow-scripts");
+    frame.style.cssText =
+      "width:100%;height:70vh;border:1px solid #d7dce3;border-radius:8px;background:#fff;";
+    frame.srcdoc = receiptDocument(booking);
+
+    window.UiKit.openModal({
+      title: "Payment receipt",
+      content: frame,
+      wide: true,
+      actions: [{ label: "Close", primary: true, value: null }],
+    });
+  }
+
   function openReceipt(booking) {
     if (!booking || booking.paymentStatus !== "paid") {
-      window.alert("A receipt is available only after payment is confirmed.");
+      notify("A receipt is available only after payment is confirmed.", "warn");
       return;
     }
 
     const id = safeBookingId(booking.id || booking._id);
     if (!id) {
-      window.alert("Could not identify this booking.");
+      notify("Could not identify this booking.", "error");
       return;
     }
 
     const printWindow = window.open("", "_blank");
     if (!printWindow) {
-      window.alert("Allow pop-ups to open the receipt.");
+      if (window.UiKit && typeof window.UiKit.openModal === "function") {
+        showReceiptInDialog(booking);
+      } else {
+        notify("Allow pop-ups to open the receipt.", "warn");
+      }
       return;
     }
 
@@ -522,26 +665,77 @@
     printWindow.document.close();
   }
 
+  /* ---------- resend receipt: report each channel honestly ---------- */
+
+  /* The backend may return either:
+       { message: "..." }
+     or, preferably, per-channel results:
+       { channels: { email: { ok: true }, whatsapp: { ok: false, error: "..." } } }
+     Per-channel results let the UI say exactly what was and was not sent. */
+  function reportResendResult(result) {
+    const channels = result && typeof result.channels === "object" ? result.channels : null;
+
+    if (!channels) {
+      notify((result && result.message) || "Receipt request sent.", "success");
+      return;
+    }
+
+    const labels = { email: "email", whatsapp: "WhatsApp", sms: "SMS" };
+    const sent = [];
+    const failed = [];
+
+    Object.keys(channels).forEach(function (key) {
+      const info = channels[key] || {};
+      const label = labels[key] || key;
+      if (info.ok) sent.push(label);
+      else failed.push(label + (info.error ? " (" + info.error + ")" : ""));
+    });
+
+    if (sent.length && !failed.length) {
+      notify("Receipt sent by " + sent.join(" and ") + ".", "success");
+    } else if (sent.length) {
+      notify(
+        "Receipt sent by " + sent.join(" and ") + ". Not sent: " + failed.join(", ") + ".",
+        "warn"
+      );
+    } else {
+      notify("Receipt could not be sent: " + failed.join(", ") + ".", "error");
+    }
+  }
+
+  /* ---------- payment progress ---------- */
+
   function showCheckButton(button, bookingId) {
-    if (!button) return;
+    if (!button || !button.isConnected) return;
     button.disabled = false;
     button.textContent = "Check payment";
+    button.classList.remove("btn--accent");
+    button.classList.add("btn--ghost");
     button.removeAttribute("data-pay");
     button.setAttribute("data-pay-check", bookingId);
   }
 
-  function delay(milliseconds) {
+  function delay(ctrl, milliseconds) {
     return new Promise(function (resolve) {
-      window.setTimeout(resolve, milliseconds);
+      const timer = window.setTimeout(done, milliseconds);
+
+      function done() {
+        window.clearTimeout(timer);
+        ctrl.wake = null;
+        resolve();
+      }
+
+      ctrl.wake = done;
     });
   }
 
-  async function poll(bookingId, button, tries) {
-    let attempt = Number(tries) || 0;
+  /* Polls the backend until paid, failed (4 reports), timeout or cancel. */
+  async function poll(bookingId, ctrl) {
     let failedChecks = 0;
+    ctrl.deadline = Date.now() + POLL_WINDOW_MS;
 
-    while (true) {
-      let status;
+    while (!ctrl.cancelled) {
+      let status = null;
 
       try {
         status = await call(
@@ -552,54 +746,256 @@
         );
       } catch (error) {
         console.error("[booking-pay] status check failed:", error);
+      }
 
-        if (attempt >= 20) {
-          showCheckButton(button, bookingId);
-          return;
+      if (ctrl.cancelled) break;
+
+      if (status) {
+        if (status.paymentStatus === "paid") {
+          return { state: "paid", status: status };
         }
 
-        attempt += 1;
-        await delay(4000);
-        continue;
-      }
-
-      if (status.paymentStatus === "paid") {
-        window.alert(
-          "Payment confirmed." +
-            (status.receipt
-              ? " M-Pesa receipt: " + status.receipt
-              : " Check your M-Pesa message for the receipt.")
-        );
-        window.location.reload();
-        return;
-      }
-
-      if (status.paymentStatus === "failed") {
-        failedChecks += 1;
-
-        if (failedChecks >= 4) {
-          showCheckButton(button, bookingId);
-          window.alert(
-            "Safaricom has reported this attempt as failed. If you received " +
-              "an M-Pesa confirmation message, do not pay again yet. Press " +
-              '"Check payment" or verify the receipt with your M-Pesa statement.'
-          );
-          return;
+        if (status.paymentStatus === "failed") {
+          failedChecks += 1;
+          if (failedChecks >= 4) return { state: "failed", status: status };
         }
-
-        await delay(4000);
-        continue;
       }
 
-      if (attempt >= 20) {
-        showCheckButton(button, bookingId);
-        return;
-      }
+      if (Date.now() >= ctrl.deadline) return { state: "timeout" };
 
-      attempt += 1;
-      await delay(4000);
+      await delay(ctrl, POLL_INTERVAL_MS);
     }
+
+    return { state: "cancelled" };
   }
+
+  /* Builds the progress dialog. Falls back to a no-op controller when
+     ui-kit.js is not loaded (the toasts/alerts still report the outcome). */
+  function createProgress(config, ctrl) {
+    const noop = {
+      setStatus: function () {},
+      finish: function () {},
+      close: function () {},
+      stopTimer: function () {},
+    };
+
+    if (!window.UiKit || typeof window.UiKit.openModal !== "function") return noop;
+
+    const h = window.UiKit.h;
+    const labels = config.checkOnly
+      ? ["Looking up your payment", "Confirming with Safaricom"]
+      : [
+          config.phone ? "Prompt sent to +" + config.phone : "Prompt sent to your phone",
+          "Enter your M-Pesa PIN on the phone",
+          "Confirming payment",
+        ];
+
+    const steps = labels.map(function (label, index) {
+      const dot = h("span", { class: "uik-step__dot", "aria-hidden": "true" });
+      const item = h("li", { class: "uik-step" }, [dot, h("span", { text: label })]);
+      return { item: item, dot: dot, index: index };
+    });
+
+    const stepList = h("ol", { class: "uik-steps" }, steps.map(function (s) { return s.item; }));
+    const status = h("p", { class: "uik-status", role: "status", "aria-live": "polite" });
+    const content = h("div", {}, [
+      config.amount ? h("p", { text: "Amount: " + config.amount }) : null,
+      stepList,
+      status,
+    ]);
+
+    function setStep(activeIndex, failed) {
+      steps.forEach(function (s) {
+        s.item.className = "uik-step";
+        s.dot.textContent = "";
+        if (s.index < activeIndex) {
+          s.item.classList.add("is-done");
+          s.dot.textContent = "\u2713";
+        } else if (s.index === activeIndex) {
+          if (failed) {
+            s.item.classList.add("is-failed");
+            s.dot.textContent = "!";
+          } else {
+            s.item.classList.add("is-active");
+          }
+        }
+      });
+    }
+
+    function setStatus(text, tone) {
+      status.textContent = text;
+      status.className = "uik-status" + (tone ? " uik-status--" + tone : "");
+    }
+
+    // Step 0 (prompt sent / lookup) is already done; step 1 is what we wait on.
+    const waitingStep = 1;
+    setStep(waitingStep, false);
+
+    let timer = null;
+
+    function tick() {
+      const remaining = Math.max(0, Math.ceil(((ctrl.deadline || 0) - Date.now()) / 1000));
+      setStatus(
+        (config.checkOnly ? "Checking payment status\u2026 " : "Waiting for you to enter your PIN\u2026 ") +
+          remaining + "s left. You can close this and check again later.",
+        ""
+      );
+    }
+
+    setStatus("Starting\u2026", "");
+    timer = window.setInterval(tick, 1000);
+
+    const modal = window.UiKit.openModal({
+      title: config.title,
+      content: content,
+      actions: [
+        {
+          label: "Check now",
+          onClick: function () {
+            if (ctrl.wake) ctrl.wake();
+            return false;
+          },
+        },
+        { label: "Close", primary: true, value: null },
+      ],
+      onClose: function () {
+        window.clearInterval(timer);
+        ctrl.cancelled = true;
+        if (ctrl.wake) ctrl.wake();
+      },
+    });
+
+    return {
+      setStatus: setStatus,
+      stopTimer: function () { window.clearInterval(timer); },
+      close: function () { modal.close(null); },
+      finish: function (outcome) {
+        window.clearInterval(timer);
+
+        if (outcome.tone === "ok") {
+          setStep(steps.length, false);
+        } else {
+          setStep(waitingStep, outcome.tone === "error");
+        }
+
+        setStatus(outcome.message, outcome.tone);
+
+        const actions = [];
+        if (outcome.receiptBooking) {
+          actions.push({
+            label: "View receipt",
+            onClick: function () {
+              openReceipt(outcome.receiptBooking);
+              return false;
+            },
+          });
+        }
+        actions.push({ label: "Done", primary: true, value: null });
+        modal.setActions(actions);
+
+        const primary = modal.foot.querySelector(".uik-btn--primary");
+        if (primary) primary.focus();
+      },
+    };
+  }
+
+  /* Swap the button for the paid state without reloading the page. */
+  function markPaid(bookingId, button, status) {
+    const previous = bookingCache.get(bookingId) || { id: Number(bookingId) };
+
+    const updated = Object.assign({}, previous, {
+      paymentStatus: "paid",
+      mpesaReceipt: (status && status.receipt) || previous.mpesaReceipt || "",
+      paidAt: (status && status.paidAt) || previous.paidAt || new Date().toISOString(),
+    });
+
+    bookingCache.set(bookingId, updated);
+
+    const event = new CustomEvent("bookingpay:paid", {
+      cancelable: true,
+      detail: { bookingId: bookingId, booking: updated, status: status },
+    });
+
+    // dispatchEvent returns false when a listener called preventDefault(),
+    // meaning the dashboard refreshed its own rows.
+    const handledByDashboard = !document.dispatchEvent(event);
+
+    if (!handledByDashboard && button && button.isConnected) {
+      button.outerHTML = buttonHtml(updated);
+    }
+
+    return updated;
+  }
+
+  async function watchPayment(bookingId, button, options) {
+    const opts = options || {};
+    const booking = bookingCache.get(bookingId) || {};
+    const ctrl = { cancelled: false, wake: null, deadline: Date.now() + POLL_WINDOW_MS };
+
+    const progress = createProgress(
+      {
+        title: opts.checkOnly ? "Checking payment" : "Pay with M-Pesa",
+        amount: booking.amount ? money(booking.amount) : "",
+        phone: opts.phone || "",
+        checkOnly: Boolean(opts.checkOnly),
+      },
+      ctrl
+    );
+
+    if (button) {
+      button.disabled = true;
+      button.textContent = opts.checkOnly ? "Checking\u2026" : "Waiting for PIN\u2026";
+    }
+
+    const outcome = await poll(bookingId, ctrl);
+    progress.stopTimer();
+
+    if (outcome.state === "paid") {
+      const status = outcome.status || {};
+      const updated = markPaid(bookingId, button, status);
+
+      progress.finish({
+        tone: "ok",
+        message:
+          "Payment confirmed." +
+          (status.receipt
+            ? " M-Pesa receipt: " + status.receipt + "."
+            : " Check your M-Pesa message for the receipt."),
+        receiptBooking: updated,
+      });
+      notify("Payment confirmed.", "success");
+      return;
+    }
+
+    showCheckButton(button, bookingId);
+
+    if (outcome.state === "failed") {
+      progress.finish({
+        tone: "error",
+        message:
+          "Safaricom reported this attempt as failed. If you received an M-Pesa " +
+          'confirmation message, do not pay again yet. Press "Check payment" ' +
+          "or verify the receipt with your M-Pesa statement.",
+      });
+      return;
+    }
+
+    if (outcome.state === "timeout") {
+      progress.finish({
+        tone: "warn",
+        message:
+          "We have not received a confirmation yet. If you entered your PIN, " +
+          'wait a minute and press "Check payment". Do not pay again until you have checked.',
+      });
+      return;
+    }
+
+    // cancelled: the user closed the dialog
+    progress.close();
+    notify('Stopped waiting. Press "Check payment" to look again.', "info");
+  }
+
+  /* ---------- event wiring ---------- */
 
   function bind(root) {
     (root || document).addEventListener("click", async function (event) {
@@ -612,8 +1008,9 @@
         const booking = bookingCache.get(bookingId);
 
         if (!booking) {
-          window.alert(
-            "Booking details are no longer available on this page. Reload and try again."
+          notify(
+            "Booking details are no longer available on this page. Reload and try again.",
+            "warn"
           );
           return;
         }
@@ -622,86 +1019,94 @@
         return;
       }
 
+      const resendButton = target.closest("[data-resend-receipt]");
+      if (resendButton) {
+        const bookingId = safeBookingId(resendButton.dataset.resendReceipt);
+        if (!bookingId) return;
+
+        const originalText = resendButton.textContent;
+        resendButton.disabled = true;
+        resendButton.textContent = "Sending\u2026";
+
+        try {
+          const result = await call(
+            "/booking-payments/" +
+              encodeURIComponent(bookingId) +
+              "/receipt/send",
+            "POST",
+            {}
+          );
+          reportResendResult(result);
+        } catch (error) {
+          console.error("[booking-pay] resend receipt failed:", error);
+          notify(error.message || "Could not send the receipt.", "error");
+        } finally {
+          resendButton.disabled = false;
+          resendButton.textContent = originalText;
+        }
+        return;
+      }
+
       const payButton = target.closest("[data-pay]");
       const checkButton = target.closest("[data-pay-check]");
 
       if (!payButton && !checkButton) return;
+
+      const activeButton = payButton || checkButton;
+      const originalHtml = activeButton.innerHTML;
 
       try {
         if (payButton) {
           const bookingId = safeBookingId(payButton.dataset.pay);
           if (!bookingId) throw new Error("Invalid booking ID.");
 
-          const phone = window.prompt(
-            "M-Pesa number to charge (leave blank to use your booking number):",
-            ""
-          );
+          const booking = bookingCache.get(bookingId) || {};
+          const phone = await askPhoneNumber(booking);
 
           if (phone === null) return;
 
           payButton.disabled = true;
-          payButton.textContent = "Sending prompt…";
+          payButton.textContent = "Sending prompt\u2026";
 
-          const result = await call(
+          await call(
             "/booking-payments/" +
               encodeURIComponent(bookingId) +
               "/pay",
             "POST",
-            phone.trim() ? { phone: phone.trim() } : {}
+            phone ? { phone: phone } : {}
           );
 
-          window.alert(
-            result.message ||
-              "Check your phone and enter your M-Pesa PIN."
-          );
-
-          payButton.textContent = "Waiting for PIN…";
-          await poll(bookingId, payButton, 0);
+          await watchPayment(bookingId, payButton, {
+            phone: /^254\d{9}$/.test(phone) ? phone : "",
+          });
           return;
         }
 
         const bookingId = safeBookingId(checkButton.dataset.payCheck);
         if (!bookingId) throw new Error("Invalid booking ID.");
 
-        checkButton.disabled = true;
-        checkButton.textContent = "Checking…";
-        await poll(bookingId, checkButton, 0);
+        await watchPayment(bookingId, checkButton, { checkOnly: true });
       } catch (error) {
         console.error("[booking-pay] payment request failed:", error);
-        window.alert(error.message || "The payment request failed.");
+        notify(error.message || "The payment request failed.", "error");
 
-        if (payButton) {
-          payButton.disabled = false;
-          payButton.textContent = "Pay with M-Pesa";
-        }
-
-        if (checkButton) {
-          checkButton.disabled = false;
-          checkButton.textContent = "Check payment";
+        if (activeButton.isConnected) {
+          activeButton.disabled = false;
+          activeButton.innerHTML = originalHtml;
         }
       }
     });
   }
 
-  async function askAmount(label, existingAmount) {
-    const value = window.prompt(label, existingAmount || "");
-    if (value === null) return null;
-
-    const amount = Number(String(value).replace(/,/g, ""));
-    if (!Number.isFinite(amount) || amount <= 0 || amount > 150000) {
-      window.alert("Enter an amount between 1 and 150,000.");
-      return null;
-    }
-
-    return amount;
-  }
+  /* ---------- vendor amount entry ---------- */
 
   async function confirmWithAmount(bookingId, existingAmount) {
     const id = safeBookingId(bookingId);
     if (!id) throw new Error("Invalid booking ID.");
 
     const amount = await askAmount(
-      "Amount you will charge for this job (KES):",
+      "Confirm booking and quote",
+      "Amount you will charge for this job (KES)",
       existingAmount
     );
     if (amount === null) return null;
@@ -721,7 +1126,8 @@
     if (!id) throw new Error("Invalid booking ID.");
 
     const amount = await askAmount(
-      "Final amount for this job (KES):",
+      "Complete job",
+      "Final amount for this job (KES)",
       existingAmount
     );
     if (amount === null) return null;
@@ -738,6 +1144,8 @@
 
   window.BookingPay = {
     buttonHtml: buttonHtml,
+    vendorPaidHtml: vendorPaidHtml,
+    receiptButtonsHtml: receiptButtonsHtml,
     bind: bind,
     confirmWithAmount: confirmWithAmount,
     completeWithAmount: completeWithAmount,

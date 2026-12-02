@@ -73,6 +73,7 @@
      State
      ------------------------------------------------------------ */
   let all = [];
+  let vendorName = "Service provider";   /* set at init; used on receipts if the API omits providerName */
   const DEFAULTS = { q: "", status: "", pay: "", sort: "priority", from: "", to: "", letter: "", page: 1 };
   const state = Object.assign({ size: 10 }, DEFAULTS);
 
@@ -124,6 +125,16 @@
               <button class="btn btn--ghost btn--small" data-decline="${id}">Cancel</button>`;
     }
     const b = n.raw;
+    /* Paid: vendor can view / resend the receipt (needs js/booking-pay.js) */
+    if (b.paymentStatus === "paid" && window.BookingPay) {
+      const receiptBtns = window.BookingPay.receiptButtonsHtml(
+        Object.assign({ providerName: vendorName }, b)
+      );
+      const stars = b.rating
+        ? `<span class="stars" title="Resident rating">${"★".repeat(b.rating)}${"☆".repeat(5 - b.rating)}</span>`
+        : "";
+      return receiptBtns + stars;
+    }
     if (n.status === "cancelled" && b.cancellationReason) {
       return `<span class="muted">Reason: ${escapeHtml(b.cancellationReason)}</span>`;
     }
@@ -521,6 +532,8 @@
     }
 
     // Vendor / provider → normal flow
+    if (user.name) vendorName = user.name;
+    if (window.BookingPay) window.BookingPay.bind();   // View / Resend receipt clicks
     if (user.name) {
       const title = document.getElementById("page-title");
       if (title) title.textContent = `Incoming bookings — ${user.name}`;
