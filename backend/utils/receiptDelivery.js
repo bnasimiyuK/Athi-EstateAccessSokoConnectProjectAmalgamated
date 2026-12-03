@@ -1,26 +1,35 @@
 /* ============================================================
    utils/receiptDelivery.js
-   Builds the receipt once, then sends it to the customer and the
-   vendor by email and WhatsApp. Every (recipient, channel) result is
-   stored in BookingReceiptDeliveries, so:
+   Sends the payment receipt to the customer and the vendor by WhatsApp
+   (Meta Cloud API template). Email is built in but OFF unless
+   RECEIPT_EMAIL_ENABLED=true in .env.
+
+   Every (recipient, channel) result is stored in BookingReceiptDeliveries:
      - an automatic send never sends the same thing twice
      - a failed channel can be retried on its own
      - "Resend receipt" (force) sends everything again
+   All names, numbers and amounts come from the database.
    ============================================================ */
 "use strict";
 
 const { sendMail } = require("./mailer");
-const { sendWhatsApp, configured: whatsappConfigured } = require("./whatsapp");
+const { sendPaymentReceipt, whatsappConfigured } = require("./whatsapp");
 const {
   loadReceiptData,
   buildReceiptPdf,
   receiptLink,
   money,
-  publicBaseUrl,
 } = require("./receipt");
 
-/* WhatsApp only for now. Set RECEIPT_EMAIL_ENABLED=true to switch email on later. */
-const EMAIL_ENABLED = String(process.env.RECEIPT_EMAIL_ENABLED || "false").toLowerCase() === "true";
+const EMAIL_ENABLED =
+  String(process.env.RECEIPT_EMAIL_ENABLED || "false").toLowerCase() === "true";
+
+/* Meta / axios errors keep the useful text in response.data.error */
+function errText(err) {
+  const e = err && err.response && err.response.data && err.response.data.error;
+  if (e && e.message) return e.message + (e.code ? " (code " + e.code + ")" : "");
+  return (err && err.message) || String(err);
+}
 
 async function existingDeliveries(pool, bookingId) {
   const q = await pool
@@ -72,14 +81,6 @@ function emailBody(d, who, link) {
   return { text, html };
 }
 
-function whatsappBody(d, who, link) {
-  return (
-    `Athi Soko Connect\nHello ${who.name}, payment of ${money(d.amount)} for booking #${d.id} ` +
-    `(${d.service}) is confirmed.\nReceipt ${d.receiptNumber} · M-Pesa ${d.mpesaReceipt || "n/a"}\n` +
-    `View / download: ${link}`
-  );
-}
-
 /**
  * @param {object} opts  { force: boolean }  force = send again even if already sent
  * @returns {Promise<{results: Array, sent: number, failed: number, skipped: number}>}
@@ -93,8 +94,8 @@ async function sendReceipt(pool, bookingId, opts = {}) {
     throw new Error("A receipt can be sent only after payment is confirmed.");
   }
 
-  const pdf = await buildReceiptPdf(data);
   const link = receiptLink(bookingId);
+  const pdf = EMAIL_ENABLED ? await buildReceiptPdf(data) : null;
   const done = force ? {} : await existingDeliveries(pool, bookingId);
 
   const people = [
@@ -105,8 +106,6 @@ async function sendReceipt(pool, bookingId, opts = {}) {
   const results = [];
 
   for (const who of people) {
-    /* WhatsApp number comes straight from the database (see loadReceiptData). */
-    const waTarget = who.phone;
     /* ---- email (off unless RECEIPT_EMAIL_ENABLED=true in .env) ---- */
     if (EMAIL_ENABLED) {
       const key = who.role + ":email";
@@ -145,27 +144,34 @@ async function sendReceipt(pool, bookingId, opts = {}) {
     /* ---- WhatsApp ---- */
     {
       const key = who.role + ":whatsapp";
+      const phone = who.phone; /* straight from the database (see loadReceiptData) */
+
       if (done[key] === "sent") {
         results.push({ recipient: who.role, channel: "whatsapp", status: "already-sent" });
-      } else if (!waTarget) {
+      } else if (!phone) {
         await record(pool, bookingId, who.role, "whatsapp", "", "skipped", "No phone on file");
         results.push({ recipient: who.role, channel: "whatsapp", status: "skipped", error: "No phone on file" });
       } else if (!whatsappConfigured()) {
-        await record(pool, bookingId, who.role, "whatsapp", waTarget, "skipped", "WhatsApp not configured");
-        results.push({ recipient: who.role, channel: "whatsapp", status: "skipped", error: "WhatsApp not configured" });
+        const why = "WhatsApp not configured (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN)";
+        await record(pool, bookingId, who.role, "whatsapp", phone, "skipped", why);
+        results.push({ recipient: who.role, channel: "whatsapp", status: "skipped", error: why });
       } else {
         try {
-          await sendWhatsApp({
-            to: waTarget,
-            body: whatsappBody(data, who, link),
-            mediaUrl: /^https:\/\//i.test(publicBaseUrl()) ? link : null,
-          });
-          await record(pool, bookingId, who.role, "whatsapp", waTarget, "sent");
+          await sendPaymentReceipt(
+            phone,
+            who.name,
+            Number(data.amount).toFixed(2),
+            String(data.id),
+            data.mpesaReceipt || "",
+            data.receiptNumber
+          );
+          await record(pool, bookingId, who.role, "whatsapp", phone, "sent");
           results.push({ recipient: who.role, channel: "whatsapp", status: "sent" });
         } catch (err) {
-          console.error("[receipt] whatsapp failed:", who.role, err.message);
-          await record(pool, bookingId, who.role, "whatsapp", waTarget, "failed", err.message);
-          results.push({ recipient: who.role, channel: "whatsapp", status: "failed", error: err.message });
+          const msg = errText(err);
+          console.error("[receipt] whatsapp failed:", who.role, msg);
+          await record(pool, bookingId, who.role, "whatsapp", phone, "failed", msg);
+          results.push({ recipient: who.role, channel: "whatsapp", status: "failed", error: msg });
         }
       }
     }
