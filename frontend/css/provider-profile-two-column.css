@@ -1,0 +1,267 @@
+/* Provider profile — equal-width, equal-height desktop columns */
+
+.provider-profile-main {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  padding: 32px clamp(16px, 3vw, 48px) 56px;
+}
+
+.provider-profile-heading {
+  padding: 16px 0 24px;
+}
+
+.provider-profile-heading h1 {
+  margin: 4px 0 8px;
+}
+
+.provider-profile-heading p {
+  max-width: 760px;
+  margin: 0;
+  color: var(--ink-70);
+}
+
+.provider-profile-eyebrow {
+  color: var(--ochre-dark);
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.provider-profile-section {
+  width: 100%;
+}
+
+#profile-root > .card {
+  width: 100%;
+  max-width: none !important;
+  padding: clamp(18px, 2.5vw, 32px) !important;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--paper);
+}
+
+/* Availability remains full-width above the two editor columns. */
+#availability-box {
+  min-height: 76px;
+  gap: 20px;
+}
+
+/* Profile title and save feedback. */
+#profile-root > .card > h2 {
+  margin: 0 0 18px !important;
+}
+
+/* Two equal-width columns. Stretch both panels to the same row height. */
+.profile-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 20px;
+}
+
+.profile-editor-column {
+  min-width: 0;
+  height: 100%;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: #fff;
+}
+
+.profile-editor-column > h3 {
+  margin: 0 0 14px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+}
+
+.profile-details-column {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.profile-details-column > .field {
+  width: 100%;
+  margin: 0;
+}
+
+.profile-details-column input,
+.profile-details-column textarea,
+.profile-services-column input,
+.profile-services-column select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  padding: 10px 12px;
+}
+
+.profile-details-column textarea {
+  min-height: 420px;
+  height: 420px;
+  resize: vertical;
+}
+
+.profile-details-column input:focus,
+.profile-details-column textarea:focus,
+.profile-services-column input:focus,
+.profile-services-column select:focus {
+  outline: 2px solid var(--ochre);
+  outline-offset: 1px;
+}
+
+.profile-services-column {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.profile-services-column .profile-services-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.profile-services-heading h3 {
+  margin: 0 0 5px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+}
+
+.profile-services-heading p {
+  max-width: 520px;
+  margin: 0;
+  color: var(--ink-70);
+  font-size: .84rem;
+}
+
+.profile-services-column #offerings-list {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 !important;
+}
+
+.profile-services-column .offering-row {
+  width: 100%;
+  min-width: 0;
+  padding: 14px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: var(--radius-m) !important;
+  background: var(--paper-dim) !important;
+}
+
+.profile-services-column .offering-row > div:first-child {
+  display: grid !important;
+  grid-template-columns:
+    minmax(0, 1.2fr)
+    minmax(0, .7fr)
+    minmax(0, 1fr)
+    auto;
+  align-items: end !important;
+  gap: 8px !important;
+}
+
+.profile-services-column .offering-row .field {
+  width: auto !important;
+  min-width: 0;
+}
+
+.profile-services-column .offering-row .field label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--ink-70);
+}
+
+.profile-services-column .offering-row .offering-unit-custom {
+  margin-top: 6px !important;
+}
+
+.profile-services-column .offering-row .offering-remove {
+  margin: 0 0 2px !important;
+}
+
+.profile-services-column .offering-row > .field {
+  width: 100%;
+  margin-top: 12px !important;
+}
+
+.profile-services-column .offering-row > .field label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--ink-70);
+}
+
+.profile-editor-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 10px;
+  margin-top: 0 !important;
+}
+
+.profile-editor-message {
+  grid-column: 1 / -1;
+  margin: 0 !important;
+}
+
+.provider-profile-main input:focus-visible,
+.provider-profile-main textarea:focus-visible,
+.provider-profile-main select:focus-visible,
+.provider-profile-main button:focus-visible {
+  outline: 2px solid var(--ochre);
+  outline-offset: 2px;
+}
+
+/* Stack the columns on narrower screens. */
+@media (max-width: 700px) {
+  .provider-profile-main {
+    padding: 18px 14px 36px;
+  }
+
+  .profile-editor-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .profile-editor-column {
+    height: auto;
+    padding: 14px;
+  }
+
+  #profile-root > .card {
+    padding: 16px !important;
+  }
+
+  .profile-services-column .profile-services-heading {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .profile-services-column .offering-row > div:first-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .profile-services-column .offering-row .offering-remove {
+    justify-self: start;
+  }
+
+  .profile-editor-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .profile-editor-actions > * {
+    width: 100%;
+  }
+}

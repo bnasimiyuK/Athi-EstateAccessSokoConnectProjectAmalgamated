@@ -1,28 +1,66 @@
 /* ============================================================
    ahewa-nav.js
-   Unhides sidebar links marked data-ahewa-only for users who
-   have the AHEWA flag (or are admin / super-admin).
-   Runs on every page. Safe to include on public pages too.
+   Displays the AHEWA sidebar links:
+   - Always on notices.html.
+   - On other pages for AHEWA members and admins.
    ============================================================ */
-(function showAhewaNav() {
+
+(function () {
   "use strict";
-  try {
-    var raw  = localStorage.getItem("asc_user");
-    var user = raw ? JSON.parse(raw) : null;
-    var role = String((user && user.role) || "")
-      .toLowerCase().replace(/[_\s]+/g, "-");
 
-    var isAdmin = role === "admin" || role === "super-admin";
-    var hasAhewa = !!(user && (user.ahewa === true || user.ahewa === 1));
-
-    if (!isAdmin && !hasAhewa) return;
-
-    // Unhide any sidebar link tagged data-ahewa-only
-    var nodes = document.querySelectorAll("[data-ahewa-only]");
-    for (var i = 0; i < nodes.length; i++) {
-      nodes[i].hidden = false;
+  function readUser() {
+    try {
+      if (typeof getUser === "function") {
+        const user = getUser();
+        if (user) return user;
+      }
+    } catch {
+      // Try local storage below.
     }
-  } catch (e) {
-    /* never break a page because of this */
+
+    try {
+      const raw = localStorage.getItem("asc_user");
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function showAhewaLinks() {
+    const page = window.location.pathname
+      .split("/")
+      .pop()
+      .toLowerCase();
+
+    const user = readUser();
+    const role = String(user?.role || "")
+      .toLowerCase()
+      .replace(/[_\s]+/g, "-");
+
+    const isAdmin = role === "admin" || role === "super-admin";
+    const hasAhewa =
+      user?.ahewa === true ||
+      user?.ahewa === 1 ||
+      String(user?.ahewa).toLowerCase() === "true";
+
+    // Show AHEWA links on the notice board for all visitors.
+    // Other AHEWA pages should enforce their own access permissions.
+    const showOnNoticeBoard = page === "notices.html";
+
+    if (!showOnNoticeBoard && !isAdmin && !hasAhewa) return;
+
+    document.querySelectorAll("[data-ahewa-only]").forEach((link) => {
+      link.hidden = false;
+      link.removeAttribute("hidden");
+      link.style.removeProperty("display");
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", showAhewaLinks, {
+      once: true,
+    });
+  } else {
+    showAhewaLinks();
   }
 })();

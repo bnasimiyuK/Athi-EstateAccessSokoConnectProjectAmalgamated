@@ -4,204 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Estate Notice Board - Athi Soko Access</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
+
+  <link
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css"
+  />
   <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/notices.css" />
   <link rel="icon" href="data:," />
-
-  <style>
-    .notice-notification-center {
-      position: relative;
-      display: flex;
-      align-items: center;
-      margin-left: auto;
-      padding: 8px 12px;
-      z-index: 20;
-    }
-
-    .notice-notification-bell {
-      position: relative;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 42px;
-      height: 42px;
-      border: 1px solid var(--line);
-      border-radius: var(--radius-s);
-      background: var(--paper);
-      color: var(--ink);
-      cursor: pointer;
-      font-size: 1rem;
-    }
-
-    .notice-notification-bell:hover {
-      background: var(--paper-dim);
-      border-color: var(--ochre);
-    }
-
-    .notice-notification-bell__count {
-      position: absolute;
-      top: -5px;
-      right: -5px;
-      min-width: 19px;
-      height: 19px;
-      padding: 0 5px;
-      border: 2px solid var(--paper);
-      border-radius: 999px;
-      background: var(--clay);
-      color: #fff;
-      font-size: .68rem;
-      font-weight: 700;
-      line-height: 15px;
-      text-align: center;
-    }
-
-    .notice-notification-panel {
-      position: absolute;
-      top: calc(100% + 6px);
-      right: 12px;
-      width: min(360px, calc(100vw - 32px));
-      max-height: min(480px, calc(100vh - 100px));
-      overflow-y: auto;
-      border: 1px solid var(--line);
-      border-radius: var(--radius-m);
-      background: var(--paper);
-      box-shadow: 0 12px 32px rgba(22, 35, 63, .18);
-    }
-
-    .notice-notification-panel[hidden] {
-      display: none !important;
-    }
-
-    .notice-notification-panel__head {
-      position: sticky;
-      top: 0;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 16px;
-      border-bottom: 1px solid var(--line);
-      background: var(--paper);
-    }
-
-    .notice-notification-panel__head h2 {
-      margin: 0;
-      font-size: 1rem;
-      color: var(--ink);
-    }
-
-    .notice-notification-panel__head button {
-      padding: 4px 0;
-      border: 0;
-      background: transparent;
-      color: var(--ochre-dark);
-      font: inherit;
-      font-size: .78rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .notice-notification-panel__settings {
-      padding: 10px 16px;
-      border-bottom: 1px solid var(--line);
-      background: var(--paper-dim);
-    }
-
-    .notice-notification-panel__settings button {
-      padding: 0;
-      border: 0;
-      background: transparent;
-      color: var(--ink-70);
-      font: inherit;
-      font-size: .8rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .notice-notification-panel__settings button:hover {
-      color: var(--ochre-dark);
-    }
-
-    .notice-notification-panel__settings button:disabled {
-      color: var(--ink-40);
-      cursor: not-allowed;
-    }
-
-    .notice-notification-empty {
-      margin: 0;
-      padding: 20px 16px;
-      color: var(--ink-70);
-      font-size: .85rem;
-    }
-
-    .notice-notification {
-      display: flex;
-      width: 100%;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 12px 16px;
-      border: 0;
-      border-bottom: 1px solid var(--line);
-      background: var(--paper);
-      color: var(--ink);
-      text-align: left;
-      cursor: pointer;
-    }
-
-    .notice-notification:hover {
-      background: var(--paper-dim);
-    }
-
-    .notice-notification.is-unread {
-      background: var(--amber-tint);
-    }
-
-    .notice-notification__icon {
-      flex: 0 0 28px;
-      display: inline-flex;
-      justify-content: center;
-      padding-top: 2px;
-      font-size: 1.1rem;
-    }
-
-    .notice-notification__content {
-      display: flex;
-      min-width: 0;
-      flex: 1;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .notice-notification__content strong {
-      overflow-wrap: anywhere;
-      font-size: .84rem;
-      font-weight: 600;
-    }
-
-    .notice-notification__content small {
-      color: var(--ink-70);
-      font-size: .72rem;
-    }
-
-    .notice-notification__dot {
-      flex: 0 0 8px;
-      width: 8px;
-      height: 8px;
-      margin-top: 6px;
-      border-radius: 50%;
-      background: var(--ochre);
-    }
-
-    @media (max-width: 600px) {
-      .notice-notification-center {
-        padding: 6px;
-      }
-
-      .notice-notification-panel {
-        right: 6px;
-      }
-    }
-  </style>
 </head>
 
 <body class="discover-body has-sidebar">
@@ -230,32 +40,49 @@
       <span>Discover</span>
     </a>
 
-    <a href="/pooling.html" data-nav="pooling.html" data-roles="resident,admin,super-admin">
+    <a href="/pooling.html"
+       data-nav="pooling.html"
+       data-roles="resident,admin,super-admin">
       <i class="fas fa-car-side" aria-hidden="true"></i>
       <span>Car Pooling &amp; Hailing</span>
     </a>
 
-    <a href="/register.html" data-nav="register.html" data-roles="resident,admin,super-admin" hidden>
+    <a href="/register.html"
+       data-nav="register.html"
+       data-roles="resident,admin,super-admin"
+       hidden>
       <i class="fas fa-user-plus" aria-hidden="true"></i>
       <span>Become a Provider</span>
     </a>
 
-    <a href="/dashboard.html" data-nav="dashboard.html" data-roles="resident,vendor,admin,super-admin" hidden>
+    <a href="/dashboard.html"
+       data-nav="dashboard.html"
+       data-roles="resident,vendor,admin,super-admin"
+       hidden>
       <i class="fas fa-calendar-check" aria-hidden="true"></i>
       <span>My Bookings</span>
     </a>
 
-    <a href="/provider-profile.html" data-nav="provider-profile.html" data-roles="vendor,provider,admin,super-admin" hidden>
+    <a href="/provider-profile.html"
+       data-nav="provider-profile.html"
+       data-roles="vendor,provider,admin,super-admin"
+       hidden>
       <i class="fas fa-store" aria-hidden="true"></i>
       <span>My Profile</span>
     </a>
 
-    <a href="/visitors.html" data-nav="visitors.html" data-roles="resident,admin,super-admin" hidden>
+    <a href="/visitors.html"
+       data-nav="visitors.html"
+       data-roles="resident,admin,super-admin"
+       hidden>
       <i class="fas fa-user-friends" aria-hidden="true"></i>
       <span>My Visitors</span>
     </a>
 
-    <a href="/billing.html" data-nav="billing.html" data-roles="resident,admin,super-admin" hidden>
+    <a href="/billing.html"
+       data-nav="billing.html"
+       data-roles="resident,admin,super-admin"
+       hidden>
       <i class="fas fa-file-invoice-dollar" aria-hidden="true"></i>
       <span>My Billing &amp; Payments</span>
     </a>
@@ -265,17 +92,50 @@
       <span>Estate Notice Board</span>
     </a>
 
-    <a href="/security-visitors.html" data-nav="security-visitors.html" data-roles="security,admin,super-admin" hidden>
+    <a href="/ahewa.html"
+       data-nav="ahewa.html"
+       data-ahewa-only
+       hidden>
+      <i class="fas fa-chart-pie" aria-hidden="true"></i>
+      <span>AHEWA</span>
+    </a>
+
+    <a href="/ahewa-events.html"
+       data-nav="ahewa-events.html"
+       data-ahewa-only
+       hidden>
+      <i class="fas fa-calendar-alt" aria-hidden="true"></i>
+      <span>AHEWA Events</span>
+    </a>
+
+    <a href="/ahewa-event.html"
+       data-nav="ahewa-event.html"
+       data-ahewa-only
+       hidden>
+      <i class="fas fa-calendar-day" aria-hidden="true"></i>
+      <span>AHEWA Event</span>
+    </a>
+
+    <a href="/security-visitors.html"
+       data-nav="security-visitors.html"
+       data-roles="security,admin,super-admin"
+       hidden>
       <i class="fas fa-shield-halved" aria-hidden="true"></i>
       <span>Security - Visitors</span>
     </a>
 
-    <a href="/admin.html" data-nav="admin.html" data-roles="admin,super-admin" hidden>
+    <a href="/admin.html"
+       data-nav="admin.html"
+       data-roles="admin,super-admin"
+       hidden>
       <i class="fas fa-user-shield" aria-hidden="true"></i>
       <span>Admin</span>
     </a>
 
-    <a href="/super-admin.html" data-nav="super-admin.html" data-roles="super-admin" hidden>
+    <a href="/super-admin.html"
+       data-nav="super-admin.html"
+       data-roles="super-admin"
+       hidden>
       <i class="fas fa-crown" aria-hidden="true"></i>
       <span>Super Admin</span>
     </a>
@@ -289,10 +149,11 @@
   </div>
 </aside>
 
-<button class="side-rail__toggle"
-        id="side-rail-toggle"
-        aria-label="Toggle navigation"
-        type="button">
+<button
+  class="side-rail__toggle"
+  id="side-rail-toggle"
+  aria-label="Toggle navigation"
+  type="button">
   <i class="fas fa-bars" aria-hidden="true"></i>
 </button>
 <div class="side-rail__backdrop" id="side-rail-backdrop"></div>
@@ -331,9 +192,7 @@
           </header>
 
           <div class="notice-notification-panel__settings">
-            <button
-              type="button"
-              id="enable-browser-notifications">
+            <button type="button" id="enable-browser-notifications">
               Enable browser alerts
             </button>
           </div>
@@ -501,7 +360,8 @@
           rows="5"
           required
           maxlength="2000"
-          placeholder="What residents should know…"></textarea>
+          placeholder="What residents should know…"
+        ></textarea>
       </div>
 
       <div class="field" style="margin-bottom:12px;">
@@ -528,7 +388,9 @@
 <script src="/js/auth.js?v=8"></script>
 <script src="/js/api.js?v=14"></script>
 <script src="/js/main.js?v=11"></script>
+<script src="/js/ahewa-nav.js"></script>
 <script src="/js/notices.js"></script>
+<script src="/js/notice-bell.js?v=2"></script>
 <script src="/js/export-tools.js"></script>
 <script src="/js/table-tools.js?v=1"></script>
 <script src="/js/assistant.js"></script>
