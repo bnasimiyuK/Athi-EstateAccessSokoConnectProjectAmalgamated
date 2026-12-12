@@ -16,12 +16,15 @@
 
 <body class="discover-body has-sidebar">
 
+<!-- ============================================================
+     SIDEBAR (Matched to about.html)
+     ============================================================ -->
 <aside class="side-rail" id="side-rail" aria-label="Main navigation">
   <a href="index.html" class="side-rail__brand" aria-label="Athi Soko Connect - home">
     <svg class="side-rail__mark" viewBox="0 0 44 44" aria-hidden="true">
-      <rect width="44" height="44" rx="12" fill="#16233f" />
-      <path d="M12 30 22 13l10 17z" fill="none" stroke="#c8862a" stroke-width="2.6" stroke-linejoin="round" />
-      <circle cx="22" cy="26" r="2.6" fill="#fff" />
+      <rect width="44" height="44" rx="12" fill="#16233f"/>
+      <path d="M12 30 22 13l10 17z" fill="none" stroke="#c8862a" stroke-width="2.6" stroke-linejoin="round"/>
+      <circle cx="22" cy="26" r="2.6" fill="#fff"/>
     </svg>
     <span class="side-rail__brand-text">
       <b>Athi Soko Connect</b>
@@ -34,70 +37,66 @@
       <i class="fas fa-circle-info" aria-hidden="true"></i>
       <span>About AHE</span>
     </a>
-
     <a href="index.html" data-nav="index.html">
       <i class="fas fa-compass" aria-hidden="true"></i>
       <span>Discover</span>
     </a>
-
     <a href="register.html" data-nav="register.html" data-roles="resident,admin,super-admin" hidden>
       <i class="fas fa-user-plus" aria-hidden="true"></i>
       <span>Become a Provider</span>
     </a>
-
     <a href="dashboard.html" data-nav="dashboard.html" data-roles="resident,vendor,admin,super-admin" hidden>
       <i class="fas fa-calendar-check" aria-hidden="true"></i>
       <span>My Bookings</span>
     </a>
-
     <a href="provider-profile.html" data-nav="provider-profile.html" data-roles="vendor,provider,admin,super-admin" hidden>
       <i class="fas fa-store" aria-hidden="true"></i>
       <span>My Profile</span>
     </a>
-
     <a href="visitors.html" data-nav="visitors.html" data-roles="resident,admin,super-admin" hidden>
       <i class="fas fa-user-friends" aria-hidden="true"></i>
       <span>My Visitors</span>
     </a>
-
     <a href="billing.html" data-nav="billing.html" data-roles="resident,admin,super-admin" hidden>
       <i class="fas fa-file-invoice-dollar" aria-hidden="true"></i>
       <span>My Billing &amp; Payments</span>
     </a>
-
     <a href="notices.html" data-nav="notices.html">
       <i class="fas fa-bullhorn" aria-hidden="true"></i>
       <span>Estate Notice Board</span>
     </a>
-
     <a href="ahewa.html" data-nav="ahewa.html" data-ahewa-only hidden>
       <i class="fas fa-chart-pie" aria-hidden="true"></i>
       <span>AHEWA</span>
     </a>
-
     <a href="ahewa-events.html" data-nav="ahewa-events.html" data-ahewa-only hidden>
       <i class="fas fa-calendar-alt" aria-hidden="true"></i>
       <span>AHEWA Events</span>
     </a>
-
     <a href="ahewa-event.html" data-nav="ahewa-event.html" data-ahewa-only hidden>
       <i class="fas fa-calendar-day" aria-hidden="true"></i>
       <span>AHEWA Event</span>
     </a>
-
+    
+    <!-- SECURITY VISITORS - Fixed Icon (fa-shield-alt) -->
     <a href="security-visitors.html" data-nav="security-visitors.html" data-roles="security,admin,super-admin" hidden>
-      <i class="fas fa-shield-halved" aria-hidden="true"></i>
+      <i class="fas fa-shield-alt" aria-hidden="true"></i>
       <span>Security - Visitors</span>
     </a>
-
+    
     <a href="admin.html" data-nav="admin.html" data-roles="admin,super-admin" hidden>
       <i class="fas fa-user-shield" aria-hidden="true"></i>
       <span>Admin</span>
     </a>
-
     <a href="super-admin.html" data-nav="super-admin.html" data-roles="super-admin" hidden>
       <i class="fas fa-crown" aria-hidden="true"></i>
       <span>Super Admin</span>
+    </a>
+    
+    <!-- CAR POOLING LINK - Visible to all logged-in users -->
+    <a href="pooling.html" data-nav="pooling.html">
+      <i class="fas fa-car-side" aria-hidden="true"></i>
+      <span>Car Pooling &amp; Hailing</span>
     </a>
   </nav>
 
