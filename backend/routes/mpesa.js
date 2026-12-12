@@ -8,7 +8,6 @@ const router   = express.Router();
 const { getPool } = require("../db");
 const mpesa       = require("../utils/mpesa");
 const { requireAuth } = require("../middleware/auth");
-const { sendMail, residentApprovedEmail } = require("../utils/mailer");
 
 const BCRYPT_ROUNDS   = parseInt(process.env.BCRYPT_ROUNDS || "10", 10);
 const ENABLE_SIMULATE = (process.env.MPESA_ENABLE_SIMULATE || "false") === "true";
@@ -39,6 +38,34 @@ async function syncAhewaContribution(tx, invoiceId, newPaid, fullyPaid) {
 
 async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed, includeAHEWA) {
   const { fullName, phone, email, courtId, password } = payload;
+
+  /* Idempotency: the callback, the status poll and the background
+     reconcile job can all try to finalise the same checkout. If this
+     resident was already created from a paid AHE registration, return
+     them instead of failing on the UNIQUE phone constraint (which made
+     the reconcile job retry forever). */
+  const dup = await pool.request()
+    .input("phone", phone.trim())
+    .query("SELECT id FROM Residents WHERE phone = @phone");
+  if (dup.recordset.length) {
+    const existingId = dup.recordset[0].id;
+    const paid = await pool.request()
+      .input("rid", existingId)
+      .input("rec", mpesaReceipt)
+      .query(`
+        SELECT TOP 1 1 FROM payments
+        WHERE resident_id = @rid
+          AND type = 'AHE_REG'
+          AND (mpesa_receipt = @rec OR status = 'verified')
+      `);
+    if (paid.recordset.length) {
+      return { residentId: existingId, aheInvoiceId: null, ahewaInvoiceId: null, alreadyFinalized: true };
+    }
+    throw new Error(
+      `Phone ${phone.trim()} is already registered (resident ${existingId}) without a matching AHE payment - needs manual review.`
+    );
+  }
+
   const courtIdInt   = parseInt(courtId, 10);
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   const now          = new Date();
@@ -132,9 +159,10 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
         `);
     }
 
-    await tx.request()
-      .input("rid", residentId)
-      .query(`UPDATE Residents SET verified = 1 WHERE id = @rid`);
+    /* NOTE: the resident is deliberately left with verified = 0.
+       Paying the AHE fee does NOT approve the account. An admin must
+       approve the resident (PATCH /api/residents/:id { verified: true })
+       before they can log in and reach the dashboard. */
 
     await tx.request()
       .input("rid", residentId)
@@ -150,14 +178,8 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
 
     await tx.commit();
 
-    if (email && email.trim()) {
-      try {
-        const tpl = residentApprovedEmail({ fullName: fullName.trim(), phone: phone.trim() });
-        await sendMail({ to: email.trim(), subject: tpl.subject, text: tpl.text, html: tpl.html });
-      } catch (mailErr) {
-        console.error("[mpesa] welcome email failed:", mailErr.message);
-      }
-    }
+    /* No "approved" email here: it is sent by the admin approval step
+       (routes/residents.js PATCH, or routes/payments.js verify). */
 
     return { residentId, aheInvoiceId, ahewaInvoiceId };
   } catch (err) {
@@ -962,7 +984,7 @@ router.post("/callback", async (req, res, next) => {
         WHERE checkout_request_id = @crid
       `);
 
-    console.log(`[mpesa] ✅ resident ${result.residentId} auto-approved from STK ${receipt}`);
+    console.log(`[mpesa] ✅ resident ${result.residentId} registered via STK ${receipt} - pending admin approval`);
     res.json({ ok: true, residentId: result.residentId });
   } catch (err) {
     console.error("[mpesa] callback error:", err.message);

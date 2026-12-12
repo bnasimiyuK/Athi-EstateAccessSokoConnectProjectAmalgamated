@@ -1,7 +1,9 @@
 /* ============================================================
    residents.js — public resident signup (with STK + manual payment)
-   - STK push  : Api.stkPush → Api.stkQuery (auto-approve)
-   - Manual    : Api.registerResident (admin verifies)
+   - STK push  : Api.stkPush → Api.stkQuery (confirms PAYMENT only)
+   - Manual    : Api.registerResident (admin verifies payment)
+   In BOTH flows the resident stays unverified until an admin
+   approves them. Nobody reaches the dashboard before approval.
    Uses API_BASE (from api.js) so it works from port 3000 or 4050.
    Now uses validators.js for phone/name/email/password checks.
    ============================================================ */
@@ -408,8 +410,15 @@ async function initiateStkPush(includeAHEWA) {
       }
 
       if (q.status === "paid") {
-        show("✅ Payment received! Your account is approved — you can log in now.", "ok");
-        toast("Registration complete! You can log in now.");
+        /* Payment confirmed. This does NOT approve the account:
+           the server must leave verified = 0 until an admin approves. */
+        show(
+          "✅ Payment received! Your registration is now <strong>pending admin approval</strong>. " +
+          "You will be able to log in once an admin approves your account" +
+          (d.email ? ", and we will email you." : "."),
+          "ok"
+        );
+        toast("Payment received. Pending admin approval, " + d.firstName + ".");
 
         document.getElementById("residentForm").reset();
         selectedCourtId = "";

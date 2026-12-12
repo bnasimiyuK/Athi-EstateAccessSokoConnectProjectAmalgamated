@@ -75,10 +75,6 @@ function applyResidentFilters(
    GET /api/residents/outstanding (resident, auth)
    MUST be declared BEFORE GET /:id, otherwise Express treats
    "outstanding" as an :id and this route never fires.
-
-   Important: Do not mark invoices paid here by matching only
-   resident_id and type. Payments must be applied to their exact
-   invoice_id by the payment callback/finalization code.
    ------------------------------------------------------------ */
 router.get("/outstanding", requireAuth, async (req, res, next) => {
   try {
@@ -101,11 +97,6 @@ router.get("/outstanding", requireAuth, async (req, res, next) => {
 
     const resident = me.recordset[0];
 
-    /*
-     * Do not update invoice balances/status in this read endpoint.
-     * A payment for one invoice must not affect another invoice of
-     * the same type.
-     */
     const invs = await pool
       .request()
       .input("rid", residentId)
@@ -163,10 +154,6 @@ router.get("/outstanding", requireAuth, async (req, res, next) => {
     /* ---- Build payable list ---- */
     const payable = [];
 
-    /*
-     * AHE_REG is a one-off fee. Existing invoices of this type are
-     * handled here rather than included again in the invoice loop.
-     */
     const aheRegistrationInvoice = invs.recordset.find(
       (invoice) => String(invoice.type || "").toUpperCase() === "AHE_REG"
     );
@@ -213,10 +200,6 @@ router.get("/outstanding", requireAuth, async (req, res, next) => {
       });
     }
 
-    /*
-     * Keep the existing registration-fee behavior for residents
-     * who are not AHEWA members and have no AHEWA_REG invoice/payment.
-     */
     const isAhewaMember =
       !!resident.join_ahewa || ahewaPaid.recordset.length > 0;
 
@@ -263,7 +246,7 @@ router.get("/outstanding", requireAuth, async (req, res, next) => {
 });
 
 /* ------------------------------------------------------------
-   GET /api/residents?phase=&courtId=&q=&verified=&houseNumber=&page=&limit=
+   GET /api/residents
    ------------------------------------------------------------ */
 router.get("/", async (req, res, next) => {
   try {
@@ -374,7 +357,6 @@ router.get("/:id", async (req, res, next) => {
 
 /* ------------------------------------------------------------
    POST /api/residents
-   Body: { fullName, phone, email, courtId }
    ------------------------------------------------------------ */
 router.post("/", async (req, res, next) => {
   try {
@@ -444,8 +426,6 @@ router.post("/", async (req, res, next) => {
 
 /* ------------------------------------------------------------
    PATCH /api/residents/:id
-   Body: { fullName, phone, email, courtId, verified, houseNumber, accessBlocked }
-   Admin or super. When verified flips true → welcome email.
    ------------------------------------------------------------ */
 router.patch(
   "/:id",
@@ -599,49 +579,95 @@ router.delete(
 
       const pool = await getPool();
 
+      // 1. Fetch the resident first to get their phone number for Bookings
       const existing = await pool
         .request()
         .input("id", id)
-        .query("SELECT id FROM Residents WHERE id = @id");
+        .query("SELECT id, phone FROM Residents WHERE id = @id");
 
       if (!existing.recordset.length) {
         return res.status(404).json({ error: "Resident not found" });
       }
 
-      // Cascade: if this resident has a vendor profile, clean its children first.
-      const vendor = await pool
-        .request()
-        .input("residentId", id)
-        .query("SELECT id FROM Providers WHERE resident_id = @residentId");
+      const residentPhone = existing.recordset[0].phone;
 
-      if (vendor.recordset.length) {
-        const providerId = vendor.recordset[0].id;
+      /* Everything below runs in ONE transaction: either the resident and
+         all of their records are removed, or nothing is changed. */
+      const tx = pool.transaction();
+      await tx.begin();
 
-        await pool.request().input("id", providerId)
-          .query("DELETE FROM Reports WHERE provider_id = @id");
-        await pool.request().input("id", providerId)
-          .query("DELETE FROM Reviews WHERE provider_id = @id");
-        await pool.request().input("id", providerId)
-          .query("DELETE FROM Bookings WHERE provider_id = @id");
-        await pool.request().input("id", providerId)
-          .query("DELETE FROM Providers WHERE id = @id");
+      try {
+        const run = async (sql, tableName) => {
+          try {
+            return await tx.request().input("rid", id).query(sql);
+          } catch (err) {
+            throw new Error(`Delete failed on table [${tableName}]: ${err.message}`);
+          }
+        };
+
+        // 1. Vendor profile (if any) and its dependents.
+        const vendors = await run("SELECT id FROM Providers WHERE resident_id = @rid", "Providers (SELECT)");
+        for (const v of vendors.recordset) {
+          const runP = async (sql, tableName) => {
+            try {
+              return await tx.request().input("pid", v.id).query(sql);
+            } catch (err) {
+               throw new Error(`Delete failed on table [${tableName}]: ${err.message}`);
+            }
+          };
+          await runP("DELETE FROM Reports WHERE provider_id = @pid", "Reports");
+          await runP("DELETE FROM Reviews WHERE provider_id = @pid", "Reviews");
+          await runP("DELETE FROM Bookings WHERE provider_id = @pid", "Bookings (Provider)");
+          await runP("DELETE FROM Providers WHERE id = @pid", "Providers");
+        }
+
+        // 2. Bookings where this resident was the booker.
+        // FIXED: The Bookings table uses resident_phone instead of resident_id
+        try {
+          await tx.request().input("phone", residentPhone).query("DELETE FROM Bookings WHERE resident_phone = @phone");
+        } catch (err) {
+          throw new Error(`Delete failed on table [Bookings (Resident Phone)]: ${err.message}`);
+        }
+
+        // 3. Money records. Order matters: payments -> AHEWA contributions -> invoices.
+        await run(`
+          DELETE FROM payments
+          WHERE resident_id = @rid
+             OR invoice_id IN (SELECT id FROM invoices WHERE resident_id = @rid)
+        `, "payments");
+        
+        await run(`
+          DELETE FROM AhewaContributions
+          WHERE resident_id = @rid 
+             OR invoice_id IN (SELECT id FROM invoices WHERE resident_id = @rid)
+        `, "AhewaContributions");
+        
+        await run("DELETE FROM invoices WHERE resident_id = @rid", "invoices");
+
+        // 4. M-Pesa checkout records that were finalised for this resident.
+        await run("DELETE FROM mpesa_pending WHERE resident_id = @rid", "mpesa_pending");
+
+        // 5. Finally the resident.
+        await run("DELETE FROM Residents WHERE id = @rid", "Residents");
+
+        await tx.commit();
+      } catch (inner) {
+        try { await tx.rollback(); } catch (_) { /* already rolled back */ }
+
+        if (inner.number === 547) {
+          console.error("[residents] delete blocked by FK:", inner.message);
+          return res.status(409).json({
+            error: "This resident still has linked records in another table and cannot be removed yet.",
+            detail: inner.message,
+          });
+        }
+        throw inner;
       }
-
-      // Bookings where this resident was the booker.
-      await pool
-        .request()
-        .input("residentId", id)
-        .query("DELETE FROM Bookings WHERE resident_id = @residentId");
-
-      // Finally delete the resident.
-      await pool
-        .request()
-        .input("id", id)
-        .query("DELETE FROM Residents WHERE id = @id");
 
       return res.status(204).end();
     } catch (err) {
-      next(err);
+      console.error("[residents] Delete Error:", err.message);
+      return res.status(500).json({ error: err.message });
     }
   }
 );

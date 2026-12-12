@@ -124,8 +124,10 @@ function htmlWrapper(title, bodyHtml) {
 /* ------------------------------------------------------------
    Template: Welcome resident with temp password
    ------------------------------------------------------------ */
-function residentWelcomeEmail({ fullName, phone, tempPassword, expiresHours = 24 }) {
-  const loginUrl = `${APP_URL}/login.html`;
+function residentWelcomeEmail({ fullName, phone, tempPassword, expiresHours = 24, hostUrl }) {
+  // Use dynamic hostUrl if provided, otherwise fallback to APP_URL
+  const baseUrl = hostUrl || APP_URL;
+  const loginUrl = `${baseUrl}/login.html`;
   const subject = "Welcome to Athi Soko Connect - your login details";
 
   const text = [
@@ -204,8 +206,10 @@ function testEmail() {
 /* ------------------------------------------------------------
    Template: resident approved (welcome email)
    ------------------------------------------------------------ */
-function residentApprovedEmail({ fullName, phone }) {
-  const loginUrl = `${APP_URL}/login.html`;
+function residentApprovedEmail({ fullName, phone, hostUrl }) {
+  // Use dynamic hostUrl if provided, otherwise fallback to APP_URL
+  const baseUrl = hostUrl || APP_URL;
+  const loginUrl = `${baseUrl}/login.html`;
   const subject  = "Your Athi Soko Connect account is approved 🎉";
 
   const text = [

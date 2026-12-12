@@ -18,6 +18,45 @@ router.use(requireAuth, (req, res, next) => {
   next();
 });
 
+/* ------------------------------------------------------------
+   Helper: remove a provider and everything that points at it.
+   Runs inside the caller's transaction.
+   ------------------------------------------------------------ */
+async function deleteProviderRecords(tx, providerId) {
+  const run = (sql) => tx.request().input('pid', providerId).query(sql);
+  await run('DELETE FROM Reports   WHERE provider_id = @pid');
+  await run('DELETE FROM Reviews   WHERE provider_id = @pid');
+  await run('DELETE FROM Bookings  WHERE provider_id = @pid');
+  await run('DELETE FROM Providers WHERE id = @pid');
+}
+
+/* ------------------------------------------------------------
+   Helper: run `work(tx)` in one transaction. A foreign-key
+   conflict (error 547) becomes a readable 409 instead of a raw
+   500 error page.
+   ------------------------------------------------------------ */
+async function inTransaction(pool, res, work, what) {
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    await work(tx);
+    await tx.commit();
+    return true;
+  } catch (err) {
+    try { await tx.rollback(); } catch (_) { /* already rolled back */ }
+
+    if (err.number === 547) {
+      console.error(`[super-admin] ${what} blocked by FK:`, err.message);
+      res.status(409).json({
+        error: `This ${what} still has linked records in another table and cannot be removed yet.`,
+        detail: err.message,
+      });
+      return false;
+    }
+    throw err;
+  }
+}
+
 /* ============================================================
    ADMINS
    ============================================================ */
@@ -180,10 +219,14 @@ router.get('/providers', async (req, res, next) => {
 
 router.delete('/providers/:id', async (req, res, next) => {
   try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) return res.status(400).json({ error: 'Invalid id' });
+
     const pool = await getPool();
-    await pool.request().input('id', req.params.id)
-      .query('DELETE FROM Providers WHERE id = @id');
-    res.json({ ok: true });
+    const done = await inTransaction(
+      pool, res, (tx) => deleteProviderRecords(tx, id), 'provider'
+    );
+    if (done) res.json({ ok: true });
   } catch (err) { next(err); }
 });
 
@@ -201,12 +244,58 @@ router.get('/residents', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+/* Removes the resident AND every record that points at them, in one
+   transaction (all or nothing). Order matters because of foreign keys:
+   payments -> AHEWA contributions -> invoices -> resident. */
 router.delete('/residents/:id', async (req, res, next) => {
   try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) return res.status(400).json({ error: 'Invalid id' });
+
     const pool = await getPool();
-    await pool.request().input('id', req.params.id)
-      .query('DELETE FROM Residents WHERE id = @id');
-    res.json({ ok: true });
+
+    const exists = await pool.request().input('id', id)
+      .query('SELECT id, phone FROM Residents WHERE id = @id');
+    if (!exists.recordset.length) {
+      return res.status(404).json({ error: 'Resident not found' });
+    }
+
+    const residentPhone = exists.recordset[0].phone;
+
+    const done = await inTransaction(pool, res, async (tx) => {
+      const run = (sql) => tx.request().input('rid', id).query(sql);
+
+      // 1. Vendor profile (if any) and its dependents
+      const vendors = await run('SELECT id FROM Providers WHERE resident_id = @rid');
+      for (const v of vendors.recordset) {
+        await deleteProviderRecords(tx, v.id);
+      }
+
+      // 2. Bookings use resident_phone, not resident_id
+      await tx.request().input('phone', residentPhone)
+        .query('DELETE FROM Bookings WHERE resident_phone = @phone');
+
+      // 3. Money records
+      await run(`
+        DELETE FROM payments
+        WHERE resident_id = @rid
+           OR invoice_id IN (SELECT id FROM invoices WHERE resident_id = @rid)
+      `);
+      await run(`
+        DELETE FROM AhewaContributions
+        WHERE resident_id = @rid
+           OR invoice_id IN (SELECT id FROM invoices WHERE resident_id = @rid)
+      `);
+      await run('DELETE FROM invoices WHERE resident_id = @rid');
+
+      // 4. M-Pesa checkout records finalised for this resident
+      await run('DELETE FROM mpesa_pending WHERE resident_id = @rid');
+
+      // 5. The resident
+      await run('DELETE FROM Residents WHERE id = @rid');
+    }, 'resident');
+
+    if (done) res.json({ ok: true });
   } catch (err) { next(err); }
 });
 

@@ -20,7 +20,36 @@ const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
 
    On success, req.user is set to the decoded JWT payload:
      { id, role, name|fullName, email, ... }
+
+   Residents and vendors are also re-checked against the database:
+   a resident who is not (or no longer) approved by an admin is
+   refused, even if they hold a token. Login already blocks
+   unapproved residents; this closes the gap for tokens issued
+   earlier.
    ------------------------------------------------------------ */
+async function isApproved(user) {
+  const { getPool } = require("../db");
+  const pool = await getPool();
+
+  if (user.role === "resident") {
+    const r = await pool.request()
+      .input("id", user.id)
+      .query("SELECT verified FROM Residents WHERE id = @id");
+    return !!(r.recordset[0] && r.recordset[0].verified);
+  }
+
+  /* vendor: token id is the Providers id; approval lives on the resident */
+  const r = await pool.request()
+    .input("id", user.id)
+    .query(`
+      SELECT r.verified
+      FROM Providers p
+      JOIN Residents r ON r.id = p.resident_id
+      WHERE p.id = @id
+    `);
+  return !!(r.recordset[0] && r.recordset[0].verified);
+}
+
 function requireAuth(req, res, next) {
   const header = req.headers.authorization || "";
   const token  = header.startsWith("Bearer ") ? header.slice(7) : null;
@@ -29,13 +58,34 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ error: "No token provided. Please log in." });
   }
 
+  let payload;
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.user = payload; // { id, role, name, ahewa, ... }
-    next();
+    payload = jwt.verify(token, JWT_SECRET);
   } catch (err) {
     return res.status(401).json({ error: "Invalid or expired token." });
   }
+
+  req.user = payload; // { id, role, name, ahewa, ... }
+
+  /* Admins, super-admins and security need no approval check */
+  if (payload.role !== "resident" && payload.role !== "vendor") {
+    return next();
+  }
+
+  isApproved(payload)
+    .then((ok) => {
+      if (!ok) {
+        return res.status(403).json({
+          error: "Your account is pending admin approval.",
+          code:  "PENDING_APPROVAL",
+        });
+      }
+      next();
+    })
+    .catch((err) => {
+      console.error("[requireAuth] approval check failed:", err.message);
+      res.status(500).json({ error: "Could not verify your account status." });
+    });
 }
 
 /* ------------------------------------------------------------
