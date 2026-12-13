@@ -6,10 +6,9 @@
   <title>Resident Sign Up &middot; AthiEstateAccessSokoConnectProjectAmalgamated</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
   <link rel="stylesheet" href="css/styles.css">
-  <link rel="icon" href="data:,"> 
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
+  <link rel="icon" href="data:,">
   <style>
-    /* Inline styles for the new password suggestion popup to ensure it works immediately */
+    /* ===== Password widget ===== */
     .password-wrapper {
       position: relative;
       display: flex;
@@ -18,7 +17,7 @@
     }
     .password-wrapper input {
       flex: 1;
-      padding-right: 40px; /* space for eye icon */
+      padding-right: 40px;
     }
     .password-toggle-btn {
       position: absolute;
@@ -42,10 +41,9 @@
       width: 100%;
       max-width: 320px;
       z-index: 50;
-      display: none; /* Hidden by default */
+      display: none;
       font-family: sans-serif;
     }
-    /* Show popup when hovering over the wrapper */
     .password-wrapper:hover .password-suggestion-popup,
     .password-suggestion-popup:hover {
       display: block;
@@ -78,8 +76,8 @@
       background: #2563eb;
       color: #fff;
     }
-  
-    /* ===== Two-column signup layout: details on the left, registration payment on the right ===== */
+
+    /* ===== Two-column signup layout ===== */
     .main--signup .register-container--wide { max-width: 1180px; width: 100%; margin-left: auto; margin-right: auto; }
     .main--signup .register-header { margin-bottom: 14px; }
     .main--signup .register-header h1 { font-size: 1.6rem; margin: 6px 0; }
@@ -119,6 +117,16 @@
     .payment-fieldset .pay-row_inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
     .payment-fieldset .pay-row_inputs[hidden] { display: none; }
     .payment-fieldset .pay-row_inputs .input { width: 100%; box-sizing: border-box; }
+
+    /* Submit Registration button (hidden until M-Pesa succeeds) */
+    #btn-submit-registration {
+      width: 100%;
+      margin-top: 14px;
+      padding: 12px 16px;
+      font-size: 1rem;
+    }
+    #btn-submit-registration[hidden] { display: none; }
+
     @media (max-width: 960px) {
       .signup-two-col { grid-template-columns: 1fr; }
       .signup-two-col_right { position: static; }
@@ -260,15 +268,14 @@
             <!-- PASSWORD SECTION WITH HOVER POPUP -->
             <div class="input-group password-group">
               <label for="password"><i class="fas fa-lock"></i> Password</label>
-              
+
               <div class="password-wrapper" id="passwordWrapper">
                 <input type="password" id="password" name="password" placeholder="Create a password" autocomplete="new-password" required>
-                
+
                 <button type="button" id="togglePassword" class="password-toggle-btn" title="Show/Hide Password">
                   <i class="fas fa-eye"></i>
                 </button>
 
-                <!-- The Hover Popup -->
                 <div class="password-suggestion-popup" id="passwordSuggestionPopup">
                   <p>🔐 Google Password Manager created a strong password for this website.</p>
                   <p style="font-size: 0.75rem; color: #9ca3af; margin-bottom: 12px;">You won't need to remember this password. It will be saved to your manager.</p>
@@ -278,7 +285,7 @@
                   </div>
                 </div>
               </div>
-              
+
               <div class="password-hint">
                 Min 8 characters &middot; at least 1 uppercase, 1 lowercase, 1 number
               </div>
@@ -355,7 +362,8 @@
 
               <p class="stk-box_hint">
                 Enter your Safaricom number below, then click the amount that matches your choice.
-                Your registration is auto-approved the moment payment lands.
+                After payment succeeds, click <b>Submit Registration</b> to send your application
+                to the admin for approval.
               </p>
 
               <div class="stk-box_row">
@@ -381,6 +389,14 @@
               </div>
 
               <div id="stk-status" class="stk-box_status" hidden></div>
+
+              <!-- Submit Registration — hidden until M-Pesa succeeds -->
+              <button type="button"
+                      id="btn-submit-registration"
+                      class="btn btn--accent"
+                      hidden>
+                <i class="fas fa-paper-plane"></i> Submit Registration
+              </button>
             </div>
 
             <p class="manual-pay-hint">
@@ -393,7 +409,8 @@
               <div class="pay-row_body">
                 <b>Athi Highway Estate (AHE) Registration - one-off</b>
                 <div class="pay-row_note">
-                  Required for all residents. Your account is approved once this payment is confirmed.
+                  Required for all residents. Your account is approved by the admin
+                  after you submit and they verify this payment.
                 </div>
                 <div class="pay-row_inputs">
                   <input type="text" id="ahe-receipt" class="input"
@@ -427,7 +444,7 @@
         </div>
 
         <!-- ============================================================
-             FULL-WIDTH ACTIONS
+             FULL-WIDTH ACTIONS (manual receipt flow)
              ============================================================ -->
         <div class="signup-two-col_actions">
           <button type="submit" class="btn-primary" id="registerBtn">
@@ -445,7 +462,7 @@
       <span id="responseText"></span>
     </div>
   </div>
-  
+
 </main>
 </div>
 

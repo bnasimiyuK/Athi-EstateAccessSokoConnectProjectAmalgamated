@@ -1,11 +1,11 @@
 /* ============================================================
    residents.js — public resident signup (with STK + manual payment)
-   - STK push  : Api.stkPush → Api.stkQuery (confirms PAYMENT only)
+   - STK push  : Api.stkPush → Api.stkQuery → Api.submitRegistration
+                 The STK success ONLY records the payment.
+                 The resident must click "Submit Registration" to send
+                 the application to the admin.
    - Manual    : Api.registerResident (admin verifies payment)
-   In BOTH flows the resident stays unverified until an admin
-   approves them. Nobody reaches the dashboard before approval.
    Uses API_BASE (from api.js) so it works from port 3000 or 4050.
-   Now uses validators.js for phone/name/email/password checks.
    ============================================================ */
 
 let ALL_COURTS        = [];
@@ -20,21 +20,17 @@ function generateStrongPassword() {
   const length = 16;
   const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+~`|}{[]:;?><,./-=";
   let password = "";
-  
-  // Ensure at least one of each required type
-  password += "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(Math.random() * 26)]; // Uppercase
-  password += "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)]; // Lowercase
-  password += "0123456789"[Math.floor(Math.random() * 10)]; // Number
-  password += "!@#$%^&*()_+~`|}{[]:;?><,./-="[Math.floor(Math.random() * 30)]; // Special char
-  
-  // Fill the rest
+
+  password += "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(Math.random() * 26)];
+  password += "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)];
+  password += "0123456789"[Math.floor(Math.random() * 10)];
+  password += "!@#$%^&*()_+~`|}{[]:;?><,./-="[Math.floor(Math.random() * 30)];
+
   for (let i = password.length; i < length; i++) {
     password += charset[Math.floor(Math.random() * charset.length)];
   }
-  
-  // Shuffle the password
+
   password = password.split('').sort(() => 0.5 - Math.random()).join('');
-  
   return password;
 }
 
@@ -42,7 +38,7 @@ function togglePasswordVisibility(inputId, btnId) {
   const input = document.getElementById(inputId);
   const btn = document.getElementById(btnId);
   if (!input || !btn) return;
-  
+
   const icon = btn.querySelector('i');
   if (input.type === 'password') {
     input.type = 'text';
@@ -57,9 +53,6 @@ function togglePasswordVisibility(inputId, btnId) {
 
 /* ------------------------------------------------------------
    Google signup prefill.
-   Runs when residents.html is loaded with either:
-     #googleProfile=<urlencoded JSON>   → prefill form
-     #error=<urlencoded message>        → show "already registered" message
    ------------------------------------------------------------ */
 function handleGoogleSignupReturn() {
   const hash = window.location.hash.slice(1);
@@ -69,7 +62,6 @@ function handleGoogleSignupReturn() {
   const err              = params.get("error");
   const googleProfileRaw = params.get("googleProfile");
 
-  /* ---------- Error: email already registered ---------- */
   if (err) {
     const msg          = decodeURIComponent(err);
     const responseBox  = document.getElementById("backendResponse");
@@ -85,7 +77,6 @@ function handleGoogleSignupReturn() {
 
   if (!googleProfileRaw) return false;
 
-  /* ---------- Parse the Google profile ---------- */
   let profile;
   try {
     profile = JSON.parse(decodeURIComponent(googleProfileRaw));
@@ -94,7 +85,6 @@ function handleGoogleSignupReturn() {
     return false;
   }
 
-  /* ---------- Prefill identity fields ---------- */
   const firstNameEl = document.getElementById("firstName");
   const lastNameEl  = document.getElementById("lastName");
   const emailEl     = document.getElementById("email");
@@ -109,7 +99,6 @@ function handleGoogleSignupReturn() {
   }
   if (googleIdEl) googleIdEl.value = profile.id;
 
-  /* ---------- Hide password fields (Google users have no password) ---------- */
   const pwEl  = document.getElementById("password");
   const cpwEl = document.getElementById("confirmPassword");
 
@@ -124,7 +113,6 @@ function handleGoogleSignupReturn() {
   const hint = document.querySelector(".password-hint");
   if (hint) hint.style.display = "none";
 
-  /* ---------- Banner ---------- */
   const header = document.querySelector(".register-header");
   if (header) {
     const note = document.createElement("div");
@@ -206,9 +194,6 @@ function enableCourtSearch(phase) {
   renderCourtList("");
 }
 
-/* ------------------------------------------------------------
-   Render filtered courts
-   ------------------------------------------------------------ */
 function renderCourtList(query) {
   const listEl = document.getElementById("courtList");
   const q      = (query || "").toLowerCase().trim();
@@ -242,9 +227,6 @@ function renderCourtList(query) {
   listEl.style.display = "block";
 }
 
-/* ------------------------------------------------------------
-   Court selected
-   ------------------------------------------------------------ */
 function selectCourt(court) {
   selectedCourtId = String(court.id);
   document.getElementById("court").value       = selectedCourtId;
@@ -268,20 +250,16 @@ function collectAndValidateForm({ requireAheReceipt = true } = {}) {
   const password        = pwEl  ? pwEl.value  : "";
   const confirmPassword = cpwEl ? cpwEl.value : "";
 
-  /* ---------- First name ---------- */
   const firstNameCheck = validateName(firstName, "First name");
   if (!firstNameCheck.valid) { toast(firstNameCheck.reason); return { ok: false }; }
 
-  /* ---------- Last name ---------- */
   const lastNameCheck = validateName(lastName, "Last name");
   if (!lastNameCheck.valid) { toast(lastNameCheck.reason); return { ok: false }; }
 
-  /* ---------- Phone (normalizes +254XXXXXXXXX or foreign) ---------- */
   const phoneCheck = normalizePhone(rawPhone);
   if (!phoneCheck.valid) { toast(phoneCheck.reason); return { ok: false }; }
   const phone = phoneCheck.normalized;
 
-  /* ---------- Email (optional) ---------- */
   let normalizedEmail = null;
   if (email) {
     const emailCheck = validateEmail(email, { optional: true });
@@ -289,21 +267,17 @@ function collectAndValidateForm({ requireAheReceipt = true } = {}) {
     normalizedEmail = emailCheck.normalized;
   }
 
-  /* ---------- Court ---------- */
   if (!selectedCourtId) { toast("Please select a court."); return { ok: false }; }
 
-  /* ---------- Password ---------- */
   const pwCheck = validatePassword(password);
   if (!pwCheck.valid) { toast(pwCheck.reason); return { ok: false }; }
   if (password !== confirmPassword) { toast("Passwords do not match."); return { ok: false }; }
 
-  /* ---------- Terms ---------- */
   if (!document.getElementById("terms").checked) {
     toast("Please agree to the Terms and Privacy Policy to continue.");
     return { ok: false };
   }
 
-  /* ---------- AHE receipt ---------- */
   const aheReceipt = document.getElementById("ahe-receipt").value.trim();
   const ahePhone   = document.getElementById("ahe-phone").value.trim();
   if (requireAheReceipt && !aheReceipt) {
@@ -311,7 +285,6 @@ function collectAndValidateForm({ requireAheReceipt = true } = {}) {
     return { ok: false };
   }
 
-  /* ---------- AHEWA receipt ---------- */
   const joinAHEWA    = document.getElementById("join-ahewa").checked;
   const ahewaReceipt = document.getElementById("ahewa-receipt").value.trim();
   const ahewaPhone   = document.getElementById("ahewa-phone").value.trim();
@@ -325,7 +298,7 @@ function collectAndValidateForm({ requireAheReceipt = true } = {}) {
     ok: true,
     data: {
       firstName, lastName, fullName,
-      phone,                 /* normalized +254XXXXXXXXX or +<country> */
+      phone,
       email: normalizedEmail,
       password, joinAHEWA,
       aheReceipt, ahePhone, ahewaReceipt, ahewaPhone,
@@ -334,12 +307,30 @@ function collectAndValidateForm({ requireAheReceipt = true } = {}) {
 }
 
 /* ------------------------------------------------------------
-   STK push — initiate, poll, auto-approve on success
+   Lock the registration form once M-Pesa payment succeeds so the
+   resident can't mutate the payload between payment and submit.
+   ------------------------------------------------------------ */
+function lockSignupForm() {
+  ["firstName","lastName","email","phone","password","confirmPassword",
+   "phase","courtSearch","terms","stk-phone","ahe-receipt","ahe-phone",
+   "join-ahewa","ahewa-receipt","ahewa-phone"]
+    .forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = true;
+    });
+
+  const submitBtn = document.getElementById("registerBtn");
+  if (submitBtn) submitBtn.disabled = true;
+}
+
+/* ------------------------------------------------------------
+   STK push — initiate, poll, reveal Submit Registration on success
    ------------------------------------------------------------ */
 async function initiateStkPush(includeAHEWA) {
   const statusEl = document.getElementById("stk-status");
   const btnAhe   = document.getElementById("btn-stk-pay-ahe");
   const btnBoth  = document.getElementById("btn-stk-pay-both");
+  const submitBtn= document.getElementById("btn-submit-registration");
 
   const show = (msg, kind) => {
     if (!statusEl) return;
@@ -353,7 +344,6 @@ async function initiateStkPush(includeAHEWA) {
   if (!check.ok) return;
   const d = check.data;
 
-  /* ---------- Normalize the STK phone too ---------- */
   const rawStkPhone = document.getElementById("stk-phone").value.trim() || d.phone;
   const stkPhoneCheck = normalizePhone(rawStkPhone);
   if (!stkPhoneCheck.valid) {
@@ -366,6 +356,7 @@ async function initiateStkPush(includeAHEWA) {
 
   btnAhe.disabled  = true;
   btnBoth.disabled = true;
+  if (submitBtn) submitBtn.hidden = true;
   show(`Sending STK push for KSh ${amount.toLocaleString()}…`, "info");
 
   try {
@@ -409,26 +400,25 @@ async function initiateStkPush(includeAHEWA) {
         q = { status: "unknown" };
       }
 
-      if (q.status === "paid") {
-        /* Payment confirmed. This does NOT approve the account:
-           the server must leave verified = 0 until an admin approves. */
+      if (q.status === "paid" || q.status === "submitted") {
+        /* Payment received. Do NOT reset the form — the resident
+           still needs to click Submit Registration to send the
+           application to the admin.                              */
         show(
-          "✅ Payment received! Your registration is now <strong>pending admin approval</strong>. " +
-          "You will be able to log in once an admin approves your account" +
-          (d.email ? ", and we will email you." : "."),
+          `✅ Payment received! M-Pesa receipt: <strong>${q.mpesaReceipt || ""}</strong>.<br>` +
+          `Now click <b>Submit Registration</b> below to send your application ` +
+          `to the admin for approval.`,
           "ok"
         );
-        toast("Payment received. Pending admin approval, " + d.firstName + ".");
+        toast("Payment received. Click 'Submit Registration' to finish.");
 
-        document.getElementById("residentForm").reset();
-        selectedCourtId = "";
-        const searchEl = document.getElementById("courtSearch");
-        searchEl.disabled = true;
-        searchEl.value = "";
-        searchEl.placeholder = "Select a phase first…";
-        document.getElementById("courtList").style.display = "none";
-        document.getElementById("ahewa-fields").hidden = true;
-        document.getElementById("stk-phone").value = "";
+        lockSignupForm();
+
+        if (submitBtn) {
+          submitBtn.hidden = false;
+          submitBtn.dataset.checkoutRequestId = crid;
+          submitBtn.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
 
         btnAhe.disabled  = false;
         btnBoth.disabled = false;
@@ -476,7 +466,7 @@ async function handleSubmit(e) {
       mpesaReceipt: d.ahewaReceipt, mpesaPhone: d.ahewaPhone || null,
     });
   }
- 
+
   const payload = {
     fullName: d.fullName,
     phone:    d.phone,
@@ -574,16 +564,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  /* AHEWA checkbox → reveal manual AHEWA receipt inputs */
   document.getElementById("join-ahewa").addEventListener("change", (e) => {
     document.getElementById("ahewa-fields").hidden = !e.target.checked;
   });
 
-  /* Two STK buttons */
   if (btnAhe)  btnAhe.addEventListener("click",  () => initiateStkPush(false));
   if (btnBoth) btnBoth.addEventListener("click", () => initiateStkPush(true));
 
-  /* Auto-fill STK phone from main phone field */
   if (phoneEl && stkPhoneEl) {
     phoneEl.addEventListener("blur", () => {
       if (!stkPhoneEl.value) stkPhoneEl.value = phoneEl.value;
@@ -605,37 +592,40 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("ahewa-fields").hidden = true;
     if (stkPhoneEl) stkPhoneEl.value = "";
     if (stkStatusEl) { stkStatusEl.hidden = true; stkStatusEl.innerHTML = ""; }
+
+    const submitBtn = document.getElementById("btn-submit-registration");
+    if (submitBtn) {
+      submitBtn.hidden = true;
+      submitBtn.dataset.checkoutRequestId = "";
+    }
   });
 
   /* ------------------------------------------------------------
-     New: Hover Popup Logic & Visibility Toggles
+     Password hover popup + visibility toggles
      ------------------------------------------------------------ */
   const pwInput = document.getElementById("password");
   const cpwInput = document.getElementById("confirmPassword");
   const togglePwBtn = document.getElementById("togglePassword");
   const toggleCpwBtn = document.getElementById("toggleConfirmPassword");
-  
+
   const popup = document.getElementById("passwordSuggestionPopup");
   const btnChooseOwn = document.getElementById("btnChooseOwn");
   const btnUseStrong = document.getElementById("btnUseStrong");
 
-  // Handle "Use strong password" click
   if (btnUseStrong && pwInput && cpwInput) {
     btnUseStrong.addEventListener("click", (e) => {
       e.preventDefault();
       const strongPw = generateStrongPassword();
       pwInput.value = strongPw;
       cpwInput.value = strongPw;
-      
-      // Briefly show the password so the user sees what was generated
+
       pwInput.type = "text";
       cpwInput.type = "text";
       const pwIcon = togglePwBtn?.querySelector("i");
       const cpwIcon = toggleCpwBtn?.querySelector("i");
       if (pwIcon) { pwIcon.classList.remove("fa-eye"); pwIcon.classList.add("fa-eye-slash"); }
       if (cpwIcon) { cpwIcon.classList.remove("fa-eye"); cpwIcon.classList.add("fa-eye-slash"); }
-      
-      // Hide popup manually after selection
+
       if (popup) popup.style.display = "none";
 
       setTimeout(() => {
@@ -650,7 +640,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Handle "Choose your own" click
   if (btnChooseOwn && popup) {
     btnChooseOwn.addEventListener("click", (e) => {
       e.preventDefault();
@@ -659,7 +648,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Visibility toggle listeners
   if (togglePwBtn && pwInput) {
     togglePwBtn.addEventListener("click", () => togglePasswordVisibility("password", "togglePassword"));
   }
@@ -667,6 +655,56 @@ document.addEventListener("DOMContentLoaded", async () => {
     toggleCpwBtn.addEventListener("click", () => togglePasswordVisibility("confirmPassword", "toggleConfirmPassword"));
   }
 
-  // Check for Google Signup hash on load
+  /* ------------------------------------------------------------
+     Submit Registration — resident clicks this after M-Pesa success
+     ------------------------------------------------------------ */
+  const submitRegBtn = document.getElementById("btn-submit-registration");
+  if (submitRegBtn) {
+    submitRegBtn.addEventListener("click", async () => {
+      const crid = submitRegBtn.dataset.checkoutRequestId;
+      if (!crid) {
+        toast("Missing checkout reference. Please refresh and try again.");
+        return;
+      }
+
+      if (!confirm("Send your registration to the admin for approval?")) return;
+
+      submitRegBtn.disabled = true;
+      submitRegBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sending…';
+
+      try {
+        const res = await fetch("/api/mpesa/submit-registration", {
+          method:  "POST",
+          headers: { "Content-Type": "application/json" },
+          body:    JSON.stringify({ checkoutRequestId: crid }),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          toast(data.error || "Could not submit registration.");
+          submitRegBtn.disabled = false;
+          submitRegBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Registration';
+          return;
+        }
+
+        showMessage(
+          `✅ Thank you! Your registration has been sent to the admin for approval. ` +
+          `You'll receive an email once your account is approved.`,
+          false
+        );
+        toast("Registration submitted. Awaiting admin approval.");
+
+        submitRegBtn.hidden = true;
+        if (stkStatusEl) { stkStatusEl.hidden = true; stkStatusEl.innerHTML = ""; }
+      } catch (err) {
+        console.error("[submit-registration] failed:", err);
+        toast("Network error. Please try again.");
+        submitRegBtn.disabled = false;
+        submitRegBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Registration';
+      }
+    });
+  }
+
+  /* Google signup hash handling */
   handleGoogleSignupReturn();
 });
