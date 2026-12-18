@@ -8,14 +8,16 @@
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <link rel="stylesheet" href="css/styles.css" />
   <link rel="icon" href="data:,">
 </head>
 <body class="discover-body has-sidebar" data-requires="auth admin">
 
-<!-- ============================================================
-     SIDEBAR (Matched to about.html)
-     ============================================================ -->
+<!-- SIDEBAR -->
 <aside class="side-rail" id="side-rail" aria-label="Main navigation">
   <a href="index.html" class="side-rail__brand" aria-label="Athi Soko Connect - home">
     <svg class="side-rail__mark" viewBox="0 0 44 44" aria-hidden="true">
@@ -74,13 +76,10 @@
       <i class="fas fa-calendar-day" aria-hidden="true"></i>
       <span>AHEWA Event</span>
     </a>
-    
-    <!-- SECURITY VISITORS - Fixed Icon (fa-shield-alt) -->
     <a href="security-visitors.html" data-nav="security-visitors.html" data-roles="security,admin,super-admin" hidden>
       <i class="fas fa-shield-alt" aria-hidden="true"></i>
       <span>Security - Visitors</span>
     </a>
-    
     <a href="admin.html" data-nav="admin.html" data-roles="admin,super-admin" hidden>
       <i class="fas fa-user-shield" aria-hidden="true"></i>
       <span>Admin</span>
@@ -89,8 +88,6 @@
       <i class="fas fa-crown" aria-hidden="true"></i>
       <span>Super Admin</span>
     </a>
-    
-    <!-- CAR POOLING LINK - Visible to all logged-in users -->
     <a href="pooling.html" data-nav="pooling.html">
       <i class="fas fa-car-side" aria-hidden="true"></i>
       <span>Car Pooling &amp; Hailing</span>
@@ -110,9 +107,7 @@
 </button>
 <div class="side-rail__backdrop" id="side-rail-backdrop"></div>
 
-<!-- ============================================================
-     PAGE CONTENT
-     ============================================================ -->
+<!-- PAGE CONTENT -->
 <div class="side-rail__content">
 
   <div class="side-rail__topbar">
@@ -124,334 +119,447 @@
 
   <main class="container dx-main">
 
-    <!-- ---------- NOTICE BAR (Discover pattern) ---------- -->
-    <div class="dx-notice" role="note">
-      <span class="dx-notice_dot" aria-hidden="true"></span>
-      <b class="dx-notice_label">ADMIN CONSOLE</b>
-      <span class="dx-notice_text">
-        Approve listings, review reports, and monitor estate activity.
-      </span>
-      <span class="dx-notice_right">
-        <button type="button" id="btn-excel" class="dx-chip dx-chip--btn">
-          <i class="fas fa-file-excel"></i> Excel
-        </button>
-        <button type="button" id="btn-pdf" class="dx-chip dx-chip--btn">
-          <i class="fas fa-file-pdf"></i> PDF
-        </button>
-        <a href="#action-queue">Action queue <i class="fas fa-arrow-down"></i></a>
-      </span>
-    </div>
-
-    <!-- ---------- HERO (Discover pattern — no video) ---------- -->
+    <!-- HERO -->
     <section class="dx-hero">
       <div class="dx-hero_copy">
         <span class="dx-pill">
-          <i class="fas fa-user-shield"></i> Estate administration
+          <i class="fas fa-shield-halved"></i> ADMIN DASHBOARD
         </span>
         <h1>Estate admin dashboard</h1>
         <p>
-          One console for the whole estate — approve listings, review reports,
-          and keep an eye on residents, vendors, bookings, and quality signals.
+          Approve new provider listings, review resident reports, and monitor
+          platform activity. Verification confirms submitted details only — not
+          the quality of future work.
         </p>
         <ul class="dx-trust">
-          <li><i class="fas fa-shield-alt"></i> Verified listings</li>
-          <li><i class="fas fa-flag"></i> Logged reports</li>
-          <li><i class="fas fa-chart-line"></i> Live estate metrics</li>
+          <li><i class="fas fa-check"></i> Live stats synced from the database</li>
+          <li><i class="fas fa-check"></i> Export reports as Excel or PDF</li>
+          <li><i class="fas fa-check"></i> Approve or reject in one click</li>
         </ul>
+        <div class="admin-hero-actions" id="admin-hero-actions">
+          <button id="btn-excel" class="btn btn--primary" type="button">
+            <span>⤓</span> Export Excel
+          </button>
+          <button id="btn-pdf" class="btn btn--ghost" type="button">
+            <span>⤓</span> Export PDF
+          </button>
+        </div>
       </div>
 
       <div class="dx-stats">
         <div class="dx-stat">
-          <div class="dx-stat_body">
-            <b id="tile-pending-vendors">-</b>
-            <strong>Pending vendors</strong>
-            <small>Awaiting verification</small>
-          </div>
-          <span class="dx-stat_icon dx-stat_icon--amber"><i class="fas fa-store"></i></span>
-        </div>
-
-        <div class="dx-stat">
-          <div class="dx-stat_body">
-            <b id="tile-pending-residents">-</b>
+          <div class="dx-stat__body">
+            <b id="hero-pending">-</b>
             <strong>Pending residents</strong>
-            <small>Awaiting approval</small>
+            <small>Waiting for review</small>
           </div>
-          <span class="dx-stat_icon dx-stat_icon--amber"><i class="fas fa-user-clock"></i></span>
+          <span class="dx-stat__icon dx-stat__icon--amber">👤</span>
         </div>
 
         <div class="dx-stat">
-          <div class="dx-stat_body">
-            <b id="tile-reviews-low">-</b>
-            <strong>Low reviews</strong>
-            <small>Below 3 stars</small>
+          <div class="dx-stat__body">
+            <b id="hero-vendors">-</b>
+            <strong>Pending vendors</strong>
+            <small>Listings awaiting approval</small>
           </div>
-          <span class="dx-stat_icon dx-stat_icon--teal"><i class="fas fa-star-half-stroke"></i></span>
+          <span class="dx-stat__icon dx-stat__icon--ink">🏪</span>
+        </div>
+
+        <div class="dx-stat">
+          <div class="dx-stat__body">
+            <b id="hero-bookings">-</b>
+            <strong>Bookings this month</strong>
+            <small>Requests logged</small>
+          </div>
+          <span class="dx-stat__icon dx-stat__icon--teal">📅</span>
         </div>
       </div>
     </section>
 
-    <!-- ============================================================
-         SECTION — Visual overview (charts)
-         ============================================================ -->
-    <section class="vp-section" style="padding-top: 8px;">
-      <header class="vp-section-head">
-        <h2 class="vp-title vp-title--left" style="margin-bottom: 0;">Visual overview</h2>
-        <span class="vp-location-tag">
-          <i class="fas fa-chart-line"></i> Live estate metrics
-        </span>
-      </header>
+    <!-- ADMIN TOOLS -->
+    <section class="admin-section">
+      <div class="dx-section-head">
+        <div>
+          <span class="dx-eyebrow-sm">QUICK ACCESS</span>
+          <h2>Admin tools</h2>
+          <p>Jump straight to any admin area. Everything happens on this page.</p>
+        </div>
+      </div>
 
-      <div class="chart-grid" style="margin-top: 16px;">
-        <div class="chart-card">
-          <div class="chart-card_head">Bookings — last 6 months</div>
-          <div class="chart-card_body"><canvas id="chart-trend"></canvas></div>
+      <ul class="admin-links">
+        <li>
+          <a href="#work-queue-anchor" data-goto-tab="verify">
+            <i class="fas fa-hourglass-half"></i>
+            Pending approvals
+            <span class="admin-links__count" id="link-count-pending">-</span>
+          </a>
+        </li>
+        <li>
+          <a href="#work-queue-anchor" data-goto-tab="vendors">
+            <i class="fas fa-store"></i>
+            All vendors
+            <span class="admin-links__count" id="link-count-vendors">-</span>
+          </a>
+        </li>
+        <li>
+          <a href="#work-queue-anchor" data-goto-tab="residents">
+            <i class="fas fa-user-check"></i>
+            Approved residents
+            <span class="admin-links__count" id="link-count-residents">-</span>
+          </a>
+        </li>
+        <li>
+          <a href="#work-queue-anchor" data-goto-tab="reports">
+            <i class="fas fa-flag"></i>
+            Reports
+            <span class="admin-links__count" id="link-count-reports">-</span>
+          </a>
+        </li>
+        <li>
+          <a href="#modal-house-numbers" data-modal="house-numbers">
+            <i class="fas fa-house"></i>
+            House numbers
+          </a>
+        </li>
+        <li>
+          <a href="#modal-categories" data-modal="categories">
+            <i class="fas fa-folder-tree"></i>
+            Manage categories
+          </a>
+        </li>
+        <li>
+          <a href="#modal-reviews" data-modal="reviews">
+            <i class="fas fa-star"></i>
+            All reviews
+          </a>
+        </li>
+        <li>
+          <a href="#modal-trends" data-modal="trends">
+            <i class="fas fa-chart-line"></i>
+            Trends at a glance
+          </a>
+        </li>
+        <li data-super-only>
+          <a href="#modal-admins" data-modal="admins">
+            <i class="fas fa-user-shield"></i>
+            Manage admins
+          </a>
+        </li>
+      </ul>
+    </section>
+
+    <!-- USERS & APPROVALS -->
+    <section class="admin-section">
+      <div class="dx-section-head">
+        <div>
+          <span class="dx-eyebrow-sm">PLATFORM HEALTH</span>
+          <h2>Users &amp; approvals</h2>
+          <p>Snapshot of residents and vendors across the estate.</p>
         </div>
-        <div class="chart-card">
-          <div class="chart-card_head">Bookings by status</div>
-          <div class="chart-card_body"><canvas id="chart-status"></canvas></div>
+      </div>
+
+      <div class="admin-tiles">
+        <a href="#work-queue-anchor" data-goto-tab="residents" class="admin-tile admin-tile--warn">
+          <span class="admin-tile__icon">👤</span>
+          <div class="admin-tile__value" id="tile-pending-residents">-</div>
+          <div class="admin-tile__label">Pending residents</div>
+          <div class="admin-tile__desc">Awaiting admin approval</div>
+        </a>
+
+        <a href="#work-queue-anchor" data-goto-tab="vendors" class="admin-tile admin-tile--warn">
+          <span class="admin-tile__icon">🏪</span>
+          <div class="admin-tile__value" id="tile-pending-vendors">-</div>
+          <div class="admin-tile__label">Pending vendors</div>
+          <div class="admin-tile__desc">Listings to review</div>
+        </a>
+
+        <a href="#work-queue-anchor" data-goto-tab="residents" class="admin-tile admin-tile--ok">
+          <span class="admin-tile__icon">✅</span>
+          <div class="admin-tile__value" id="tile-approved-residents">-</div>
+          <div class="admin-tile__label">Approved residents</div>
+          <div class="admin-tile__desc">Active in the estate</div>
+        </a>
+
+        <a href="#work-queue-anchor" data-goto-tab="vendors" class="admin-tile admin-tile--ok">
+          <span class="admin-tile__icon">🏅</span>
+          <div class="admin-tile__value" id="tile-approved-vendors">-</div>
+          <div class="admin-tile__label">Approved vendors</div>
+          <div class="admin-tile__desc">Live on Discover</div>
+        </a>
+
+        <div class="admin-tile admin-tile--info">
+          <span class="admin-tile__icon">📈</span>
+          <div class="admin-tile__value" id="tile-residents-joined">-</div>
+          <div class="admin-tile__label">New residents (month)</div>
+          <div class="admin-tile__desc">Joined this month</div>
         </div>
-        <div class="chart-card">
-          <div class="chart-card_head">Providers by category</div>
-          <div class="chart-card_body"><canvas id="chart-category"></canvas></div>
-        </div>
-        <div class="chart-card">
-          <div class="chart-card_head">Bookings by weekday</div>
-          <div class="chart-card_body"><canvas id="chart-weekday"></canvas></div>
+
+        <div class="admin-tile admin-tile--info">
+          <span class="admin-tile__icon">📈</span>
+          <div class="admin-tile__value" id="tile-vendors-joined">-</div>
+          <div class="admin-tile__label">New vendors (month)</div>
+          <div class="admin-tile__desc">Onboarded this month</div>
         </div>
       </div>
     </section>
 
-    <!-- ============================================================
-         SECTION — Key metrics (4-column KPI grid)
-         ============================================================ -->
-    <section class="vp-section" style="padding-top: 8px;">
-      <header class="vp-section-head">
-        <h2 class="vp-title vp-title--left" style="margin-bottom: 0;">Key metrics</h2>
-        <span class="vp-location-tag">
-          <i class="fas fa-circle-info"></i> Grouped by domain
-        </span>
-      </header>
-
-      <div class="admin-columns" style="margin-top: 16px;">
-
-        <!-- ===== Column 1 — Users + Quality ===== -->
-        <div class="admin-col">
-          <div class="admin-col__head">Users</div>
-
-          <a href="pending.html" class="kpi kpi--warn">
-            <span class="kpi_value" id="tile-pending-residents-2">-</span>
-            <span class="kpi_label">Pending residents</span>
-          </a>
-          <a href="admin-providers.html?verified=false" class="kpi kpi--warn">
-            <span class="kpi_value" id="tile-pending-vendors-2">-</span>
-            <span class="kpi_label">Pending vendors</span>
-          </a>
-          <a href="admin-residents.html" class="kpi kpi--ok">
-            <span class="kpi_value" id="tile-approved-residents">-</span>
-            <span class="kpi_label">Approved residents</span>
-          </a>
-          <a href="admin-providers.html?verified=true" class="kpi kpi--ok">
-            <span class="kpi_value" id="tile-approved-vendors">-</span>
-            <span class="kpi_label">Approved vendors</span>
-          </a>
-          <div class="kpi kpi--info">
-            <span class="kpi_value" id="tile-residents-joined">-</span>
-            <span class="kpi_label">New residents (month)</span>
-          </div>
-          <div class="kpi kpi--info">
-            <span class="kpi_value" id="tile-vendors-joined">-</span>
-            <span class="kpi_label">New vendors (month)</span>
-          </div>
-
-          <div class="admin-col__head" style="margin-top:8px;">Quality</div>
-
-          <a href="admin-reviews.html" class="kpi kpi--info">
-            <span class="kpi_value" id="tile-reviews-total">-</span>
-            <span class="kpi_label">Reviews</span>
-          </a>
-          <a href="admin-reviews.html" class="kpi kpi--ok">
-            <span class="kpi_value" id="tile-avg-rating">-</span>
-            <span class="kpi_label">Avg rating</span>
-          </a>
-          <a href="admin-reviews.html" class="kpi kpi--ok">
-            <span class="kpi_value" id="tile-reviews-5star">-</span>
-            <span class="kpi_label">5-star</span>
-          </a>
-          <a href="admin-reviews.html" class="kpi kpi--danger">
-            <span class="kpi_value" id="tile-reviews-low-2">-</span>
-            <span class="kpi_label">Low reviews</span>
-          </a>
+    <!-- BOOKINGS -->
+    <section class="admin-section">
+      <div class="dx-section-head">
+        <div>
+          <span class="dx-eyebrow-sm">ACTIVITY</span>
+          <h2>Bookings</h2>
+          <p>Requests logged across the estate, by status and time window.</p>
         </div>
+      </div>
 
-        <!-- ===== Column 2 — Bookings + Provider health ===== -->
-        <div class="admin-col">
-          <div class="admin-col__head">Bookings</div>
-
-          <div class="kpi kpi--warn">
-            <span class="kpi_value" id="tile-bookings-open">-</span>
-            <span class="kpi_label">Open</span>
-          </div>
-          <div class="kpi kpi--info">
-            <span class="kpi_value" id="tile-bookings-confirmed">-</span>
-            <span class="kpi_label">Confirmed</span>
-          </div>
-          <div class="kpi kpi--ok">
-            <span class="kpi_value" id="tile-bookings-completed">-</span>
-            <span class="kpi_label">Completed</span>
-          </div>
-          <div class="kpi kpi--danger">
-            <span class="kpi_value" id="tile-bookings-cancelled">-</span>
-            <span class="kpi_label">Cancelled</span>
-          </div>
-          <div class="kpi kpi--info">
-            <span class="kpi_value" id="tile-bookings-total">-</span>
-            <span class="kpi_label">All time</span>
-          </div>
-          <div class="kpi kpi--info">
-            <span class="kpi_value" id="tile-bookings-month">-</span>
-            <span class="kpi_label">This month</span>
-            <span class="kpi_delta" id="delta-bookings-month"></span>
-          </div>
-          <div class="kpi kpi--ok">
-            <span class="kpi_value" id="tile-completed-month">-</span>
-            <span class="kpi_label">Completed (month)</span>
-            <span class="kpi_delta" id="delta-completed-month"></span>
-          </div>
-          <div class="kpi kpi--danger">
-            <span class="kpi_value" id="tile-cancelled-month">-</span>
-            <span class="kpi_label">Cancelled (month)</span>
-            <span class="kpi_delta" id="delta-cancelled-month"></span>
-          </div>
-          <div class="kpi kpi--info">
-            <span class="kpi_value" id="tile-bookings-7d">-</span>
-            <span class="kpi_label">Last 7 days</span>
-          </div>
-          <div class="kpi kpi--info">
-            <span class="kpi_value" id="tile-bookings-30d">-</span>
-            <span class="kpi_label">Last 30 days</span>
-          </div>
-
-          <div class="admin-col__head" style="margin-top:8px;">Provider health</div>
-
-          <a href="admin-providers.html" class="kpi kpi--ok">
-            <span class="kpi_value" id="tile-vendors-active">-</span>
-            <span class="kpi_label">Active (30d)</span>
-          </a>
-          <a href="admin-providers.html" class="kpi kpi--warn">
-            <span class="kpi_value" id="tile-vendors-dead">-</span>
-            <span class="kpi_label">No bookings</span>
-          </a>
-          <a href="admin-providers.html" class="kpi kpi--warn">
-            <span class="kpi_value" id="tile-cats-empty">-</span>
-            <span class="kpi_label">Empty categories</span>
-          </a>
-          <a href="admin-providers.html" class="kpi kpi--info">
-            <span class="kpi_value" id="tile-courts-total">-</span>
-            <span class="kpi_label">Courts</span>
-          </a>
+      <div class="admin-tiles admin-tiles--compact">
+        <div class="admin-tile admin-tile--warn">
+          <div class="admin-tile__value" id="tile-bookings-open">-</div>
+          <div class="admin-tile__label">Open (requested)</div>
         </div>
-
-        <!-- ===== Column 3 — Charts (compact column view) ===== -->
-        <div class="admin-col">
-          <div class="admin-col__head">Charts</div>
-
-          <div class="chart-card">
-            <div class="chart-card__head">Bookings — last 6 months</div>
-            <div class="chart-card__body"><canvas id="chart-trend-col"></canvas></div>
-          </div>
-          <div class="chart-card">
-            <div class="chart-card__head">Bookings by status</div>
-            <div class="chart-card__body"><canvas id="chart-status-col"></canvas></div>
-          </div>
-          <div class="chart-card">
-            <div class="chart-card__head">Providers by category</div>
-            <div class="chart-card__body"><canvas id="chart-category-col"></canvas></div>
-          </div>
-          <div class="chart-card">
-            <div class="chart-card__head">Bookings by weekday</div>
-            <div class="chart-card__body"><canvas id="chart-weekday-col"></canvas></div>
-          </div>
+        <div class="admin-tile admin-tile--info">
+          <div class="admin-tile__value" id="tile-bookings-confirmed">-</div>
+          <div class="admin-tile__label">Confirmed</div>
         </div>
-
-        <!-- ===== Column 4 — Alerts + Engagement ===== -->
-        <div class="admin-col">
-          <div class="admin-col__head">Needs attention</div>
-
-          <div class="alert-card">
-            <div class="alert-card__head">Categories with no vendors</div>
-            <div class="alert-card__body" id="alert-empty-categories-body">-</div>
-          </div>
-          <div class="alert-card">
-            <div class="alert-card__head">Vendors with no bookings</div>
-            <div class="alert-card__body" id="alert-dead-vendors-body">-</div>
-          </div>
-          <div class="alert-card">
-            <div class="alert-card__head">Top rated vendors</div>
-            <div class="alert-card__body" id="alert-top-vendors-body">-</div>
-          </div>
-          <div class="alert-card">
-            <div class="alert-card__head">Bookings by weekday</div>
-            <div class="alert-card__body" id="alert-weekday-body">-</div>
-          </div>
-
-          <div class="admin-col__head" style="margin-top:8px;">Engagement</div>
-
-          <a href="admin-residents.html" class="kpi kpi--info">
-            <span class="kpi_value" id="tile-distinct-bookers">-</span>
-            <span class="kpi_label">Distinct bookers</span>
-          </a>
-          <a href="admin-residents.html" class="kpi kpi--ok">
-            <span class="kpi_value" id="tile-repeat-bookers">-</span>
-            <span class="kpi_label">Repeat bookers</span>
-          </a>
+        <div class="admin-tile admin-tile--ok">
+          <div class="admin-tile__value" id="tile-bookings-completed">-</div>
+          <div class="admin-tile__label">Completed</div>
         </div>
-
+        <div class="admin-tile admin-tile--danger">
+          <div class="admin-tile__value" id="tile-bookings-cancelled">-</div>
+          <div class="admin-tile__label">Cancelled</div>
+        </div>
+        <div class="admin-tile admin-tile--info">
+          <div class="admin-tile__value" id="tile-bookings-total">-</div>
+          <div class="admin-tile__label">Total (all time)</div>
+        </div>
+        <div class="admin-tile admin-tile--info">
+          <div class="admin-tile__value" id="tile-bookings-month">-</div>
+          <div class="admin-tile__label">This month</div>
+          <div class="admin-tile__delta" id="delta-bookings-month"></div>
+        </div>
+        <div class="admin-tile admin-tile--ok">
+          <div class="admin-tile__value" id="tile-completed-month">-</div>
+          <div class="admin-tile__label">Completed (month)</div>
+          <div class="admin-tile__delta" id="delta-completed-month"></div>
+        </div>
+        <div class="admin-tile admin-tile--danger">
+          <div class="admin-tile__value" id="tile-cancelled-month">-</div>
+          <div class="admin-tile__label">Cancelled (month)</div>
+          <div class="admin-tile__delta" id="delta-cancelled-month"></div>
+        </div>
+        <div class="admin-tile admin-tile--info">
+          <div class="admin-tile__value" id="tile-bookings-7d">-</div>
+          <div class="admin-tile__label">Last 7 days</div>
+        </div>
+        <div class="admin-tile admin-tile--info">
+          <div class="admin-tile__value" id="tile-bookings-30d">-</div>
+          <div class="admin-tile__label">Last 30 days</div>
+        </div>
       </div>
     </section>
 
-    <!-- ============================================================
-         SECTION — Action queue (tabs: verification + reports)
-         ============================================================ -->
-    <section class="vp-section" id="action-queue" style="padding-top: 8px;">
-      <header class="vp-section-head">
-        <h2 class="vp-title vp-title--left" style="margin-bottom: 0;">Action queue</h2>
-        <span class="vp-location-tag">
-          <i class="fas fa-clipboard-check"></i> Live verification &amp; reports
-        </span>
-      </header>
+    <!-- QUALITY / HEALTH / ENGAGEMENT -->
+    <section class="admin-section">
+      <div class="admin-split">
+        <div class="admin-card">
+          <div class="dx-section-head">
+            <div>
+              <span class="dx-eyebrow-sm">QUALITY</span>
+              <h2 style="font-size:1.2rem;">Reviews</h2>
+            </div>
+            <a href="#modal-reviews" data-modal="reviews" class="dx-link-btn">
+              All reviews <i>→</i>
+            </a>
+          </div>
+          <ul class="admin-list">
+            <li><span>Total reviews</span><b id="tile-reviews-total">-</b></li>
+            <li><span>Average rating</span><b id="tile-avg-rating">-</b></li>
+            <li><span>5-star reviews</span><b id="tile-reviews-5star">-</b></li>
+            <li><span>Low reviews (1–2★)</span><b id="tile-reviews-low">-</b></li>
+          </ul>
+        </div>
 
-      <div class="admin-tab-row">
+        <div class="admin-card">
+          <div class="dx-section-head">
+            <div>
+              <span class="dx-eyebrow-sm">PROVIDER HEALTH</span>
+              <h2 style="font-size:1.2rem;">Vendors</h2>
+            </div>
+          </div>
+          <ul class="admin-list">
+            <li><span>Active (30 days)</span><b id="tile-vendors-active">-</b></li>
+            <li><span>No bookings yet</span><b id="tile-vendors-dead">-</b></li>
+            <li><span>Categories w/o vendor</span><b id="tile-cats-empty">-</b></li>
+            <li><span>Courts covered</span><b id="tile-courts-total">-</b></li>
+          </ul>
+        </div>
+
+        <div class="admin-card">
+          <div class="dx-section-head">
+            <div>
+              <span class="dx-eyebrow-sm">ENGAGEMENT</span>
+              <h2 style="font-size:1.2rem;">Residents</h2>
+            </div>
+          </div>
+          <ul class="admin-list">
+            <li><span>Residents who booked</span><b id="tile-distinct-bookers">-</b></li>
+            <li><span>Repeat bookers (2+)</span><b id="tile-repeat-bookers">-</b></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- NEEDS ATTENTION -->
+    <section class="admin-section">
+      <div class="dx-section-head">
+        <div>
+          <span class="dx-eyebrow-sm">NEEDS ATTENTION</span>
+          <h2>Items to review</h2>
+        </div>
+      </div>
+
+      <div class="alert-grid">
+        <div class="alert-card">
+          <div class="alert-card__head">Categories with no vendors</div>
+          <div class="alert-card__body" id="alert-empty-categories-body">-</div>
+        </div>
+        <div class="alert-card">
+          <div class="alert-card__head">Vendors with no bookings</div>
+          <div class="alert-card__body" id="alert-dead-vendors-body">-</div>
+        </div>
+        <div class="alert-card">
+          <div class="alert-card__head">Top rated vendors</div>
+          <div class="alert-card__body" id="alert-top-vendors-body">-</div>
+        </div>
+        <div class="alert-card">
+          <div class="alert-card__head">Bookings by weekday</div>
+          <div class="alert-card__body" id="alert-weekday-body">-</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WORK QUEUE -->
+    <section class="admin-section" id="work-queue-anchor">
+      <div class="dx-section-head">
+        <div>
+          <span class="dx-eyebrow-sm">WORK QUEUE</span>
+          <h2>Pending &amp; directory</h2>
+        </div>
+      </div>
+
+      <div class="tab-row">
         <button class="tab-btn is-active" data-tab="verify">
           Verification queue <span id="count-verify"></span>
+        </button>
+        <button class="tab-btn" data-tab="vendors">
+          All vendors <span id="count-vendors"></span>
+        </button>
+        <button class="tab-btn" data-tab="residents">
+          All residents <span id="count-residents"></span>
         </button>
         <button class="tab-btn" data-tab="reports">
           Reports <span id="count-reports"></span>
         </button>
-        <a class="tab-btn" href="admin-providers.html" style="text-decoration:none;">
-          All providers &rarr;
-        </a>
       </div>
 
       <div class="tab-panel is-active" id="tab-verify"></div>
+      <div class="tab-panel" id="tab-vendors"></div>
+      <div class="tab-panel" id="tab-residents"></div>
       <div class="tab-panel" id="tab-reports"></div>
     </section>
 
   </main>
 
   <footer class="site-footer">
-    <div class="container" style="width:100%; text-align:center;">
+    <div class="container" style="width:100%;text-align:center;">
       Reports are logged for estate management review — this dashboard is not a dispute-resolution system.
     </div>
   </footer>
 </div>
+
+<!-- HIDDEN CANVASES FOR EXPORT (so charts are always available to Excel/PDF) -->
+<div id="export-charts-host" style="position:fixed;left:-9999px;top:0;width:720px;pointer-events:none;opacity:0;">
+  <canvas id="chart-trend" width="700" height="350"></canvas>
+  <canvas id="chart-status" width="700" height="350"></canvas>
+  <canvas id="chart-category" width="700" height="350"></canvas>
+  <canvas id="chart-weekday" width="700" height="350"></canvas>
+</div>
+
+<!-- MODAL TEMPLATES -->
+<template id="modal-tpl-house-numbers">
+  <h3>House numbers</h3>
+  <p class="muted">Add or edit estate house numbers.</p>
+  <div id="house-numbers-list" class="loading">Loading…</div>
+</template>
+
+<template id="modal-tpl-categories">
+  <h3>Manage categories</h3>
+  <p class="muted">Categories group vendors on Discover. Only super admins can add, rename, or remove them.</p>
+  <form id="add-category-form" class="modal-form" autocomplete="off">
+    <div class="modal-form__row">
+      <label class="modal-form__field modal-form__field--icon">
+        <span class="modal-form__label">Icon</span>
+        <input type="text" id="new-cat-icon" class="modal-form__input modal-form__input--icon" placeholder="🔧" maxlength="4" aria-label="Icon (emoji)" />
+      </label>
+      <label class="modal-form__field modal-form__field--name">
+        <span class="modal-form__label">Label</span>
+        <input type="text" id="new-cat-name" class="modal-form__input" placeholder="e.g. Plumbing" maxlength="60" required aria-label="Category name" />
+      </label>
+      <button type="submit" class="btn btn--primary btn--small modal-form__submit">
+        <i class="fas fa-plus"></i> Add
+      </button>
+    </div>
+  </form>
+  <div id="categories-list" class="loading">Loading…</div>
+</template>
+
+<template id="modal-tpl-reviews">
+  <h3>All reviews</h3>
+  <p class="muted">Every review left by residents.</p>
+  <div id="reviews-list" class="loading">Loading…</div>
+</template>
+
+<template id="modal-tpl-admins">
+  <h3>Manage admins</h3>
+  <p class="muted">Super-admin only. Add or remove admin accounts.</p>
+  <div id="admins-list" class="loading">Loading…</div>
+</template>
+
+<template id="modal-tpl-trends">
+  <div class="trends-modal-wrapper">
+    <div class="trends-modal-header">
+      <h3>Trends at a glance</h3>
+      <p>Visual overview of bookings and providers.</p>
+    </div>
+    <div class="trends-grid">
+      <div class="trends-card">
+        <div class="trends-card__head">Bookings — last 6 months</div>
+        <div class="trends-card__body"><canvas id="chart-trend-modal"></canvas></div>
+      </div>
+      <div class="trends-card">
+        <div class="trends-card__head">Bookings by status</div>
+        <div class="trends-card__body"><canvas id="chart-status-modal"></canvas></div>
+      </div>
+      <div class="trends-card">
+        <div class="trends-card__head">Providers by category</div>
+        <div class="trends-card__body"><canvas id="chart-category-modal"></canvas></div>
+      </div>
+      <div class="trends-card">
+        <div class="trends-card__head">Bookings by weekday</div>
+        <div class="trends-card__body"><canvas id="chart-weekday-modal"></canvas></div>
+      </div>
+    </div>
+  </div>
+</template>
 
 <script src="js/auth.js?v=8"></script>
 <script src="js/api.js?v=15"></script>
 <script src="js/main.js?v=11"></script>
 <script src="js/ahewa-nav.js"></script>
 <script src="js/notices.js"></script>
-<script src="js/admin.js?v=5"></script>
-<script src="js/export-tools.js"></script>
+<script src="js/admin.js?v=7"></script>
 <script src="js/table-tools.js?v=1"></script>
 <script src="js/assistant.js"></script>
 </body>

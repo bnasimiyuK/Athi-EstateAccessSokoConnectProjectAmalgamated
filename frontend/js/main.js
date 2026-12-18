@@ -1,6 +1,8 @@
 ﻿/* ============================================================
    main.js — shared helpers loaded on every page
    + side-rail auth chip (login / profile / logout)
+   NOTE: estate name / association / picker now live in
+   js/estate-picker.js (load it before auth.js on every page).
    ============================================================ */
 
 /* Kick off API discovery immediately, before the DOM is ready.
@@ -482,6 +484,8 @@ function setupGlobalNoticeBell() {
    this probes LAN_IP_CANDIDATES and picks the first responding IP;
    on the web, it uses the current hostname. Without this await,
    Api.* calls race discovery and throw "API base not resolved yet".
+   Estate name / association / picker are handled by
+   js/estate-picker.js, so nothing estate-related runs here.
    -------------------------------------- */
 document.addEventListener("DOMContentLoaded", async () => {
   await window.__apiReady;

@@ -75,3 +75,4 @@ android/local.properties
 # Local backups
 *.bak
 *.bak-*
+*.jks
