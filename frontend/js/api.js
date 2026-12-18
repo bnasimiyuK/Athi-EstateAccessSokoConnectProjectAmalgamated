@@ -5,18 +5,10 @@
    API base URL is auto-discovered at runtime:
      - Desktop browser on localhost  → http://localhost:4050/api
      - Browser on a LAN IP           → http://<same-host>:4050/api
-     - Mobile app (Capacitor WebView)→ probes LAN_IP_CANDIDATES
-                                       and uses the first that responds.
+     - Mobile app (Capacitor WebView)→ 1) checks Netlify api-base.json for
+                                       public tunnel URL
+                                       2) probes LAN_IP_CANDIDATES as fallback
      - Cloudflare Tunnel             → uses FORCE_API_BASE or localStorage override
-
-   🔧 To override the API base without editing this file (useful for changing
-      Cloudflare tunnel URLs), open your browser console and run:
-      localStorage.setItem('FORCE_API_BASE', 'https://your-new-url.trycloudflare.com/api')
-      Then refresh the page.
-
-   🔧 To add more candidate IPs for the mobile app, edit
-      LAN_IP_CANDIDATES below. No rebuild needed for IPs
-      already in the list.
    ============================================================ */
 
 /* ------------------------------------------------------------
@@ -24,9 +16,11 @@
    ------------------------------------------------------------ */
 const BACKEND_PORT = 4050;
 
+/* Remote config hosted on Netlify — holds the current tunnel URL */
+const REMOTE_CONFIG_URL = "https://athi-soko-connect.netlify.app/api-base.json";
+
 /* Public tunnel URL — used when the page is not served from localhost/LAN.
-   Regenerate when cloudflared restarts (each restart gives a new URL). 
-   Can also be overridden via localStorage as noted above. */
+   Leave empty to use REMOTE_CONFIG_URL or LAN discovery. */
 const FORCE_API_BASE = "";
 
 /* Candidate LAN IPs to try from the mobile app.
@@ -92,6 +86,35 @@ async function probeOne(ip) {
 }
 
 /* ------------------------------------------------------------
+   Fetch the current public tunnel URL from Netlify (api-base.json)
+   ------------------------------------------------------------ */
+async function fetchRemoteApiBase() {
+  try {
+    const ctrl  = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const res   = await fetch(`${REMOTE_CONFIG_URL}?t=${Date.now()}`, {
+      method: "GET",
+      cache: "no-store",
+      mode: "cors",
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) {
+      console.warn("[api] api-base.json HTTP status:", res.status);
+      return null;
+    }
+    const data = await res.json();
+    if (data && typeof data.apiBase === "string") {
+      console.log("[api] Remote config apiBase:", data.apiBase);
+      return data.apiBase;
+    }
+  } catch (err) {
+    console.warn("[api] Could not fetch remote api-base.json:", err.message);
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------
    Inner probe function — named differently from the public
    window.discoverApiBase() to avoid self-recursion.
    ------------------------------------------------------------ */
@@ -108,13 +131,23 @@ async function _probeDiscoverApiBase() {
     return FORCE_API_BASE;
   }
 
-  // 3. Mobile app: probe candidates in parallel
+  // 3. Mobile app: trust remote api-base.json first, then fall back to LAN
   if (isMobileApp()) {
     if (FORCE_LAN_IP) {
       return `http://${FORCE_LAN_IP}:${BACKEND_PORT}/api`;
     }
 
-    console.log("[api] mobile app detected — probing", LAN_IP_CANDIDATES.length, "candidates");
+    console.log("[api] mobile app detected — checking remote api-base.json first");
+
+    const remoteRaw = await fetchRemoteApiBase();
+    if (remoteRaw) {
+      const clean = remoteRaw.trim().replace(/\/+$/, "");
+      const base  = clean.endsWith("/api") ? clean : `${clean}/api`;
+      console.log("[api] using remote tunnel backend directly:", base);
+      return base;
+    }
+
+    console.warn("[api] remote api-base.json unavailable, probing", LAN_IP_CANDIDATES.length, "LAN candidates");
 
     const results = await Promise.all(LAN_IP_CANDIDATES.map(probeOne));
     const firstOk = results.find((u) => u);
@@ -126,24 +159,21 @@ async function _probeDiscoverApiBase() {
     console.warn("[api] no candidate responded; falling back to", LAN_IP_CANDIDATES[0]);
     return `http://${LAN_IP_CANDIDATES[0]}:${BACKEND_PORT}/api`;
   }
-  
+
   // 4. Desktop browser: use the hostname we're served from
-   // 4. Desktop browser: use the hostname we're served from
   const host = window.location.hostname;
   const protocol = window.location.protocol;
 
   if (host === "localhost" || host === "127.0.0.1") {
     return `http://localhost:${BACKEND_PORT}/api`;
   }
-  
+
   // If we are on an IP address (LAN testing)
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
     return `http://${host}:${BACKEND_PORT}/api`;
   }
 
   // If we are on a public domain (Cloudflare tunnel, etc.)
-  // Use the current domain so the browser doesn't block it as Mixed Content.
-  // Your backend serves the frontend AND the API on the same port (4050).
   if (protocol === "https:") {
     return `/api`;
   }
@@ -151,6 +181,7 @@ async function _probeDiscoverApiBase() {
   // 5. Fallback
   return `http://${LAN_IP_CANDIDATES[0]}:${BACKEND_PORT}/api`;
 }
+
 /* ------------------------------------------------------------
    Public API base state. `apiBase()` reads the resolved value;
    `window.discoverApiBase()` resolves it once and caches.
@@ -249,9 +280,6 @@ async function request(path, options = {}) {
   if (token) {
     headers["Authorization"] = "Bearer " + token;
   }
-  // Removed the noisy "No token available" warning here. 
-  // Public endpoints are fine without tokens. If a protected endpoint is hit,
-  // the 401 handler below will catch it and log properly.
 
   let res;
   try {
@@ -375,7 +403,6 @@ function unwrapList(result) {
 
 /* ============================================================
    Api - every backend endpoint exposed as a method.
-   Note: Paths are now passed directly (e.g., `/auth/login`).
    ============================================================ */
 const Api = {
   /* ---------- Auth ---------- */
@@ -393,7 +420,6 @@ const Api = {
 
   me: () => request(`/auth/me`),
 
-  /* Public: ask for a password-reset email (no login needed) */
   forgotPassword: (payload) =>
     request(`/auth/forgot-password`, {
       method: "POST",
@@ -446,32 +472,31 @@ const Api = {
   },
 
   /* ---------- Categories ---------- */
-  /* ---------- Categories ---------- */
-getCategories: () =>
-  request(`/categories`),
+  getCategories: () =>
+    request(`/categories`),
 
-createCategory: (payload) =>
-  request(`/categories`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  }),
+  createCategory: (payload) =>
+    request(`/categories`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
-updateCategory: (id, patch) =>
-  request(`/categories/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: JSON.stringify(patch),
-  }),
+  updateCategory: (id, patch) =>
+    request(`/categories/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
 
-deleteCategory: (id) =>
-  request(`/categories/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  }),
+  deleteCategory: (id) =>
+    request(`/categories/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 
-bulkUpdateCategoryIcons: (updates) =>
-  request(`/categories/bulk-icons`, {
-    method: "POST",
-    body: JSON.stringify({ updates }),
-  }),
+  bulkUpdateCategoryIcons: (updates) =>
+    request(`/categories/bulk-icons`, {
+      method: "POST",
+      body: JSON.stringify({ updates }),
+    }),
 
   /* ---------- Providers ---------- */
   getProviders: (params = {}) =>
@@ -861,24 +886,25 @@ bulkUpdateCategoryIcons: (updates) =>
 
   deleteNotice: (id) =>
     request(`/notices/${id}`, { method: "DELETE" }),
+
   /* ---- Provider offerings ---- */
-getProviderOfferings: (providerId) =>
-  request(`/providers/${providerId}/offerings`),
+  getProviderOfferings: (providerId) =>
+    request(`/providers/${providerId}/offerings`),
 
-addProviderOffering: (providerId, payload) =>
-  request(`/providers/${providerId}/offerings`, {
-    method: "POST",
-    body: payload,
-  }),
+  addProviderOffering: (providerId, payload) =>
+    request(`/providers/${providerId}/offerings`, {
+      method: "POST",
+      body: payload,
+    }),
 
-updateProviderOffering: (offeringId, patch) =>
-  request(`/providers/offerings/${offeringId}`, {
-    method: "PATCH",
-    body: patch,
-  }),
+  updateProviderOffering: (offeringId, patch) =>
+    request(`/providers/offerings/${offeringId}`, {
+      method: "PATCH",
+      body: patch,
+    }),
 
-deleteProviderOffering: (offeringId) =>
-  request(`/providers/offerings/${offeringId}`, {
-    method: "DELETE",
-  }),
+  deleteProviderOffering: (offeringId) =>
+    request(`/providers/offerings/${offeringId}`, {
+      method: "DELETE",
+    }),
 };

@@ -1,5 +1,5 @@
 /* ============================================================
-   routes/mpesa.js — M-Pesa STK push integration
+   routes/mpesa.js — M-Pesa STK push integration (Multi-Tenant)
    ============================================================ */
 
 const express  = require("express");
@@ -25,15 +25,16 @@ function currentMonth() {
    Notify the admin that a new resident is pending approval.
    Called from /submit-registration only, NEVER from the callback.
    ------------------------------------------------------------ */
-async function notifyAdminOfNewRegistration(pool, residentId) {
+async function notifyAdminOfNewRegistration(pool, residentId, estateId) {
   try {
     await pool.request()
       .input("rid", residentId)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
-        INSERT INTO admin_notifications (type, payload, created_at)
+        INSERT INTO admin_notifications (type, payload, created_at, estate_id)
         SELECT 'resident_registration',
                (SELECT id, full_name, phone FROM Residents WHERE id = @rid FOR JSON PATH, WITHOUT_ARRAY_WRAPPER),
-               SYSUTCDATETIME()
+               SYSUTCDATETIME(), @estate_id
       `);
   } catch (err) {
     /* Notifications table may not exist yet — log but don't fail the submit. */
@@ -41,18 +42,19 @@ async function notifyAdminOfNewRegistration(pool, residentId) {
   }
 }
 
-async function syncAhewaContribution(tx, invoiceId, newPaid, fullyPaid) {
+async function syncAhewaContribution(tx, invoiceId, newPaid, fullyPaid, estateId) {
   await tx.request()
     .input("invoiceId", invoiceId)
     .input("amt",       newPaid)
     .input("status",    fullyPaid ? "paid" : "partial")
     .input("paidAt",    fullyPaid ? new Date() : null)
+    .input("estate_id", estateId) // MULTI-TENANT
     .query(`
       UPDATE AhewaContributions
       SET amount_paid = @amt,
           status      = @status,
           paid_at     = COALESCE(@paidAt, paid_at)
-      WHERE invoice_id = @invoiceId
+      WHERE invoice_id = @invoiceId AND estate_id = @estate_id
     `);
 }
 
@@ -61,23 +63,26 @@ async function syncAhewaContribution(tx, invoiceId, newPaid, fullyPaid) {
    NOW ONLY CALLED from POST /submit-registration, never from
    the M-Pesa callback.
    ============================================================ */
-async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed, includeAHEWA) {
+async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed, includeAHEWA, estateId) {
   const { fullName, phone, email, courtId, password } = payload;
 
   /* Idempotency: if this resident already exists from a prior successful
      submit, return them rather than failing on the UNIQUE phone constraint. */
   const dup = await pool.request()
     .input("phone", phone.trim())
-    .query("SELECT id FROM Residents WHERE phone = @phone");
+    .input("estate_id", estateId) // MULTI-TENANT
+    .query("SELECT id FROM Residents WHERE phone = @phone AND estate_id = @estate_id");
   if (dup.recordset.length) {
     const existingId = dup.recordset[0].id;
     const paid = await pool.request()
       .input("rid", existingId)
       .input("rec", mpesaReceipt)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         SELECT TOP 1 1 FROM payments
         WHERE resident_id = @rid
           AND type = 'AHE_REG'
+          AND estate_id = @estate_id
           AND (mpesa_receipt = @rec OR status = 'verified')
       `);
     if (paid.recordset.length) {
@@ -106,12 +111,13 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
       .input("courtId",   courtIdInt)
       .input("hash",      passwordHash)
       .input("joinAHEWA", includeAHEWA ? 1 : 0)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         INSERT INTO Residents
           (full_name, phone, email, court_id, password_hash,
-           verified, must_change_password, join_ahewa)
+           verified, must_change_password, join_ahewa, estate_id)
         OUTPUT INSERTED.id
-        VALUES (@fullName, @phone, @email, @courtId, @hash, 0, 0, @joinAHEWA)
+        VALUES (@fullName, @phone, @email, @courtId, @hash, 0, 0, @joinAHEWA, @estate_id)
       `);
     const residentId  = inserted.recordset[0].id;
     const placeholder = `PENDING-${residentId}`;
@@ -122,11 +128,12 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
       .input("m",   month)
       .input("amt", FEE_AHE)
       .input("due", dueDate)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         INSERT INTO invoices
-          (resident_id, house_number, billing_month, amount_due, amount_paid, status, due_date, type, paid_at)
+          (resident_id, house_number, billing_month, amount_due, amount_paid, status, due_date, type, paid_at, estate_id)
         OUTPUT INSERTED.id
-        VALUES (@rid, @h, @m, @amt, @amt, 'paid', @due, 'AHE_REG', SYSUTCDATETIME())
+        VALUES (@rid, @h, @m, @amt, @amt, 'paid', @due, 'AHE_REG', SYSUTCDATETIME(), @estate_id)
       `);
     const aheInvoiceId = aheInv.recordset[0].id;
 
@@ -138,13 +145,14 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
       .input("rec",  mpesaReceipt)
       .input("ph",   phoneUsed)
       .input("date", now)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         INSERT INTO payments
           (invoice_id, house_number, resident_id, amount, method, status,
-           mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at)
+           mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at, estate_id)
         VALUES
           (@inv, @h, @rid, @amt, 'mpesa', 'verified',
-           @rec, @ph, @date, @rid, 'AHE_REG', SYSUTCDATETIME())
+           @rec, @ph, @date, @rid, 'AHE_REG', SYSUTCDATETIME(), @estate_id)
       `);
 
     let ahewaInvoiceId = null;
@@ -155,11 +163,12 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
         .input("m",   month)
         .input("amt", FEE_AHEWA)
         .input("due", dueDate)
+        .input("estate_id", estateId) // MULTI-TENANT
         .query(`
           INSERT INTO invoices
-            (resident_id, house_number, billing_month, amount_due, amount_paid, status, due_date, type, paid_at)
+            (resident_id, house_number, billing_month, amount_due, amount_paid, status, due_date, type, paid_at, estate_id)
           OUTPUT INSERTED.id
-          VALUES (@rid, @h, @m, @amt, @amt, 'paid', @due, 'AHEWA_REG', SYSUTCDATETIME())
+          VALUES (@rid, @h, @m, @amt, @amt, 'paid', @due, 'AHEWA_REG', SYSUTCDATETIME(), @estate_id)
         `);
       ahewaInvoiceId = ahewaInv.recordset[0].id;
 
@@ -171,13 +180,14 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
         .input("rec",  mpesaReceipt)
         .input("ph",   phoneUsed)
         .input("date", now)
+        .input("estate_id", estateId) // MULTI-TENANT
         .query(`
           INSERT INTO payments
             (invoice_id, house_number, resident_id, amount, method, status,
-             mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at)
+             mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at, estate_id)
           VALUES
             (@inv, @h, @rid, @amt, 'mpesa', 'verified',
-             @rec, @ph, @date, @rid, 'AHEWA_REG', SYSUTCDATETIME())
+             @rec, @ph, @date, @rid, 'AHEWA_REG', SYSUTCDATETIME(), @estate_id)
         `);
     }
 
@@ -192,10 +202,11 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
       .input("m",   month)
       .input("amt", FEE_SERVICE)
       .input("due", dueDate)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         INSERT INTO invoices
-          (resident_id, house_number, billing_month, amount_due, due_date, type)
-        VALUES (@rid, @h, @m, @amt, @due, 'SERVICE')
+          (resident_id, house_number, billing_month, amount_due, due_date, type, estate_id)
+        VALUES (@rid, @h, @m, @amt, @due, 'SERVICE', @estate_id)
       `);
 
     await tx.commit();
@@ -207,14 +218,15 @@ async function finalizeSignupFromPayload(pool, payload, mpesaReceipt, phoneUsed,
   }
 }
 
-async function finalizeInvoicePayment(pool, invoiceId, mpesaReceipt, phoneUsed) {
+async function finalizeInvoicePayment(pool, invoiceId, mpesaReceipt, phoneUsed, estateId) {
   const tx = pool.transaction();
   await tx.begin();
 
   try {
     const invQ = await tx.request()
       .input("id", invoiceId)
-      .query("SELECT * FROM invoices WHERE id = @id");
+      .input("estate_id", estateId) // MULTI-TENANT
+      .query("SELECT * FROM invoices WHERE id = @id AND estate_id = @estate_id");
     if (!invQ.recordset.length) {
       await tx.rollback();
       throw new Error("Invoice not found.");
@@ -253,17 +265,18 @@ async function finalizeInvoicePayment(pool, invoiceId, mpesaReceipt, phoneUsed) 
       .input("ph",   phoneUsed)
       .input("date", new Date())
       .input("type", inv.type || "SERVICE")
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         INSERT INTO payments
           (invoice_id, house_number, resident_id, amount, method, status,
-           mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at)
+           mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at, estate_id)
         VALUES
           (@inv, @h, @rid, @amt, 'mpesa', 'verified',
-           @rec, @ph, @date, @rid, @type, SYSUTCDATETIME())
+           @rec, @ph, @date, @rid, @type, SYSUTCDATETIME(), @estate_id)
       `);
 
     if ((inv.type || "").toUpperCase() === "AHEWA_EVENT") {
-      await syncAhewaContribution(tx, invoiceId, newPaid, fullyPaid);
+      await syncAhewaContribution(tx, invoiceId, newPaid, fullyPaid, estateId); // PASSED ESTATE
     }
 
     const overdueQ = await tx.request()
@@ -283,7 +296,7 @@ async function finalizeInvoicePayment(pool, invoiceId, mpesaReceipt, phoneUsed) 
   }
 }
 
-async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
+async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed, estateId) {
   const { residentId, toCreate = [], toAllocate = [] } = plan;
 
   const tx = pool.transaction();
@@ -338,16 +351,17 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
           .input("ph",   phoneUsed)
           .input("date", now)
           .input("type", c.type)
+          .input("estate_id", estateId) // MULTI-TENANT
           .query(`
             INSERT INTO payments
               (invoice_id, house_number, resident_id, amount, method, status,
-               mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at)
+               mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at, estate_id)
             VALUES (@inv, @h, @rid, @amt, 'mpesa', 'verified',
-                    @rec, @ph, @date, @rid, @type, SYSUTCDATETIME())
+                    @rec, @ph, @date, @rid, @type, SYSUTCDATETIME(), @estate_id)
           `);
 
         if ((c.type || "").toUpperCase() === "AHEWA_EVENT") {
-          await syncAhewaContribution(tx, inv.id, newPaid, fullyPaid);
+          await syncAhewaContribution(tx, inv.id, newPaid, fullyPaid, estateId); // PASSED ESTATE
         }
         continue;
       }
@@ -359,11 +373,12 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
         .input("amt", c.amount)
         .input("due", dueDate)
         .input("type", c.type)
+        .input("estate_id", estateId) // MULTI-TENANT
         .query(`
           INSERT INTO invoices
-            (resident_id, house_number, billing_month, amount_due, amount_paid, status, due_date, type, paid_at)
+            (resident_id, house_number, billing_month, amount_due, amount_paid, status, due_date, type, paid_at, estate_id)
           OUTPUT INSERTED.id
-          VALUES (@rid, @h, @m, @amt, @amt, 'paid', @due, @type, SYSUTCDATETIME())
+          VALUES (@rid, @h, @m, @amt, @amt, 'paid', @due, @type, SYSUTCDATETIME(), @estate_id)
         `);
       const invId = invR.recordset[0].id;
 
@@ -376,16 +391,17 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
         .input("ph",   phoneUsed)
         .input("date", now)
         .input("type", c.type)
+        .input("estate_id", estateId) // MULTI-TENANT
         .query(`
           INSERT INTO payments
             (invoice_id, house_number, resident_id, amount, method, status,
-             mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at)
+             mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at, estate_id)
           VALUES (@inv, @h, @rid, @amt, 'mpesa', 'verified',
-                  @rec, @ph, @date, @rid, @type, SYSUTCDATETIME())
+                  @rec, @ph, @date, @rid, @type, SYSUTCDATETIME(), @estate_id)
         `);
 
       if ((c.type || "").toUpperCase() === "AHEWA_EVENT") {
-        await syncAhewaContribution(tx, invId, Number(c.amount), true);
+        await syncAhewaContribution(tx, invId, Number(c.amount), true, estateId); // PASSED ESTATE
       }
     }
 
@@ -420,16 +436,17 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
         .input("ph",   phoneUsed)
         .input("date", now)
         .input("type", a.type)
+        .input("estate_id", estateId) // MULTI-TENANT
         .query(`
           INSERT INTO payments
             (invoice_id, house_number, resident_id, amount, method, status,
-             mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at)
+             mpesa_receipt, mpesa_phone, payment_date, entered_by, type, verified_at, estate_id)
           VALUES (@inv, @h, @rid, @amt, 'mpesa', 'verified',
-                  @rec, @ph, @date, @rid, @type, SYSUTCDATETIME())
+                  @rec, @ph, @date, @rid, @type, SYSUTCDATETIME(), @estate_id)
         `);
 
       if ((inv.type || "").toUpperCase() === "AHEWA_EVENT") {
-        await syncAhewaContribution(tx, a.invoiceId, newPaid, fullyPaid);
+        await syncAhewaContribution(tx, a.invoiceId, newPaid, fullyPaid, estateId); // PASSED ESTATE
       }
     }
 
@@ -458,7 +475,7 @@ async function finalizeBillPayment(pool, plan, mpesaReceipt, phoneUsed) {
 }
 
 /* ============================================================
-   POST /stkpush — unchanged
+   POST /stkpush
    ============================================================ */
 router.post("/stkpush", async (req, res, next) => {
   try {
@@ -482,12 +499,14 @@ router.post("/stkpush", async (req, res, next) => {
     }
 
     const pool = await getPool();
+    const estateId = req.estate.id; // MULTI-TENANT
 
     const existing = await pool.request()
       .input("phone", signup.phone.trim())
-      .query("SELECT id FROM Residents WHERE phone = @phone");
+      .input("estate_id", estateId) // MULTI-TENANT
+      .query("SELECT id FROM Residents WHERE phone = @phone AND estate_id = @estate_id");
     if (existing.recordset.length) {
-      return res.status(409).json({ error: "Phone number already registered." });
+      return res.status(409).json({ error: "Phone number already registered in this estate." });
     }
 
     const stk = await mpesa.stkPush({
@@ -511,10 +530,11 @@ router.post("/stkpush", async (req, res, next) => {
       .input("amt", expectedAmount)
       .input("purpose", includeAHEWA ? "AHE_REG+AHEWA_REG" : "AHE_REG")
       .input("payload", JSON.stringify(signup))
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         INSERT INTO mpesa_pending
-          (checkout_request_id, merchant_request_id, phone, amount, purpose, signup_payload, status)
-        VALUES (@crid, @mrid, @phone, @amt, @purpose, @payload, 'pending')
+          (checkout_request_id, merchant_request_id, phone, amount, purpose, signup_payload, status, estate_id)
+        VALUES (@crid, @mrid, @phone, @amt, @purpose, @payload, 'pending', @estate_id)
       `);
 
     res.json({
@@ -530,10 +550,7 @@ router.post("/stkpush", async (req, res, next) => {
 });
 
 /* ============================================================
-   POST /submit-registration — NEW
-   The resident clicks "Submit Registration" AFTER M-Pesa success.
-   This is the ONLY place that creates the resident row and notifies
-   the admin. Idempotent: a second click returns ALREADY_SUBMITTED.
+   POST /submit-registration
    ============================================================ */
 router.post("/submit-registration", async (req, res, next) => {
   try {
@@ -547,7 +564,7 @@ router.post("/submit-registration", async (req, res, next) => {
     const pendingQ = await pool.request()
       .input("crid", checkoutRequestId)
       .query(`
-        SELECT checkout_request_id, signup_payload, purpose, status, mpesa_receipt, phone
+        SELECT checkout_request_id, signup_payload, purpose, status, mpesa_receipt, phone, estate_id
         FROM mpesa_pending
         WHERE checkout_request_id = @crid
       `);
@@ -582,7 +599,8 @@ router.post("/submit-registration", async (req, res, next) => {
       payload,
       pending.mpesa_receipt,
       pending.phone,
-      includeAHEWA
+      includeAHEWA,
+      pending.estate_id // <--- PASSED THE ESTATE ID FROM THE PENDING TABLE
     );
 
     await pool.request()
@@ -595,7 +613,7 @@ router.post("/submit-registration", async (req, res, next) => {
         WHERE checkout_request_id = @crid
       `);
 
-    await notifyAdminOfNewRegistration(pool, result.residentId);
+    await notifyAdminOfNewRegistration(pool, result.residentId, pending.estate_id);
 
     res.json({
       ok: true,
@@ -614,12 +632,15 @@ router.post("/pay-invoice", requireAuth, async (req, res, next) => {
     if (!invoiceId) return res.status(400).json({ error: "invoiceId required." });
 
     const pool = await getPool();
+    const estateId = req.estate.id; // MULTI-TENANT
+
     const invQ = await pool.request()
       .input("id",  invoiceId)
       .input("rid", req.user.id)
-      .query("SELECT * FROM invoices WHERE id = @id AND resident_id = @rid");
+      .input("estate_id", estateId) // MULTI-TENANT
+      .query("SELECT * FROM invoices WHERE id = @id AND resident_id = @rid AND estate_id = @estate_id");
     if (!invQ.recordset.length) {
-      return res.status(404).json({ error: "Invoice not found for this resident." });
+      return res.status(404).json({ error: "Invoice not found for this resident in this estate." });
     }
     const inv = invQ.recordset[0];
     if (inv.status === "paid") {
@@ -667,10 +688,11 @@ router.post("/pay-invoice", requireAuth, async (req, res, next) => {
       .input("amt", remaining)
       .input("purpose", "INVOICE:" + invoiceId)
       .input("payload", JSON.stringify({ invoiceId }))
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         INSERT INTO mpesa_pending
-          (checkout_request_id, merchant_request_id, phone, amount, purpose, signup_payload, status)
-        VALUES (@crid, @mrid, @phone, @amt, @purpose, @payload, 'pending')
+          (checkout_request_id, merchant_request_id, phone, amount, purpose, signup_payload, status, estate_id)
+        VALUES (@crid, @mrid, @phone, @amt, @purpose, @payload, 'pending', @estate_id)
       `);
 
     res.json({
@@ -695,14 +717,16 @@ router.post("/pay-for", requireAuth, async (req, res, next) => {
 
     const pool = await getPool();
     const residentId = req.user.id;
+    const estateId = req.estate.id; // MULTI-TENANT
 
     const meQ = await pool
       .request()
       .input("id", residentId)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         SELECT id, verified, join_ahewa, house_number, phone
         FROM Residents
-        WHERE id = @id
+        WHERE id = @id AND estate_id = @estate_id
       `);
 
     if (!meQ.recordset.length) {
@@ -903,12 +927,13 @@ router.post("/pay-for", requireAuth, async (req, res, next) => {
       .input("payload", JSON.stringify({
         residentId, items, toCreate, toAllocate, invoiceId: invoiceId || null,
       }))
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         INSERT INTO mpesa_pending
           (checkout_request_id, merchant_request_id, phone, amount,
-           purpose, signup_payload, status)
+           purpose, signup_payload, status, estate_id)
         VALUES
-          (@crid, @mrid, @phone, @amt, @purpose, @payload, 'pending')
+          (@crid, @mrid, @phone, @amt, @purpose, @payload, 'pending', @estate_id)
       `);
 
     return res.json({
@@ -925,10 +950,6 @@ router.post("/pay-for", requireAuth, async (req, res, next) => {
 
 /* ============================================================
    POST /callback — M-Pesa → us.
-   For AHE_REG purposes: ONLY records the payment as 'paid'.
-   Does NOT create the resident. Does NOT notify admin.
-   The resident must click "Submit Registration" to trigger
-   POST /submit-registration, which does the real work.
    ============================================================ */
 router.post("/callback", async (req, res, next) => {
   try {
@@ -977,7 +998,7 @@ router.post("/callback", async (req, res, next) => {
     /* ---------- BILL payment (unchanged) ---------- */
     if (row.purpose === "BILL") {
       const plan = JSON.parse(row.signup_payload || "{}");
-      const result = await finalizeBillPayment(pool, plan, receipt, row.phone);
+      const result = await finalizeBillPayment(pool, plan, receipt, row.phone, row.estate_id); // PASSED ESTATE
       await pool.request()
         .input("crid", stk.CheckoutRequestID)
         .input("rec",  receipt)
@@ -994,7 +1015,7 @@ router.post("/callback", async (req, res, next) => {
     /* ---------- INVOICE payment (unchanged) ---------- */
     if (row.purpose && row.purpose.startsWith("INVOICE:")) {
       const invoiceId = parseInt(row.purpose.split(":")[1], 10);
-      await finalizeInvoicePayment(pool, invoiceId, receipt, row.phone);
+      await finalizeInvoicePayment(pool, invoiceId, receipt, row.phone, row.estate_id); // PASSED ESTATE
       await pool.request()
         .input("crid", stk.CheckoutRequestID)
         .input("rec", receipt)
@@ -1031,7 +1052,7 @@ router.post("/callback", async (req, res, next) => {
 });
 
 /* ============================================================
-   POST /query — unchanged
+   POST /query
    ============================================================ */
 router.post("/query", async (req, res, next) => {
   try {
@@ -1062,7 +1083,7 @@ router.post("/query", async (req, res, next) => {
 });
 
 /* ============================================================
-   POST /simulate — mirrors the callback. For signup: marks paid only.
+   POST /simulate
    ============================================================ */
 router.post("/simulate", async (req, res, next) => {
   try {
@@ -1087,7 +1108,7 @@ router.post("/simulate", async (req, res, next) => {
 
     if (row.purpose === "BILL") {
       const plan = JSON.parse(row.signup_payload || "{}");
-      const result = await finalizeBillPayment(pool, plan, simReceipt, row.phone);
+      const result = await finalizeBillPayment(pool, plan, simReceipt, row.phone, row.estate_id); // PASSED ESTATE
       await pool.request()
         .input("crid", checkoutRequestId)
         .input("rec",  simReceipt)
@@ -1103,7 +1124,7 @@ router.post("/simulate", async (req, res, next) => {
 
     if (row.purpose && row.purpose.startsWith("INVOICE:")) {
       const invoiceId = parseInt(row.purpose.split(":")[1], 10);
-      await finalizeInvoicePayment(pool, invoiceId, simReceipt, row.phone);
+      await finalizeInvoicePayment(pool, invoiceId, simReceipt, row.phone, row.estate_id); // PASSED ESTATE
       await pool.request()
         .input("crid", checkoutRequestId)
         .input("rec",  simReceipt)

@@ -1,7 +1,5 @@
 ﻿/* ============================================================
    server.js — AthiEstateAccessSokoConnectProjectAmalgamated backend
-   Serves the REST API under /api/* and the static frontend
-   (../frontend) on every other path. Run with: node server.js
    ============================================================ */
 
 require("dotenv").config();
@@ -29,38 +27,26 @@ const noticesRouter      = require("./routes/notices");
 const discoverRoutes     = require("./routes/discover");
 const poolingRouter      = require("./routes/pooling");
 const { startReconciler } = require("./jobs/reconcilePending");
+
+// NEW: Load the estate routes and tenant middleware
+const estateRouter = require("./routes/estate");
+const { resolveTenant } = require("./middleware/tenant");
+
 const app = express();
 const PORT = process.env.PORT || 4050;
 const FRONTEND_DIR = path.join(__dirname, "..", "frontend");
 
-/* ------------------------------------------------------------
-   CORS — accept requests from one or more origins listed in
-   ALLOW_ORIGIN (comma-separated). Falls back to localhost:3000
-   for local development.
-
-   Use "*" (or include "*" in the list) to allow all origins —
-   useful for tunnels (cloudflared, ngrok) and cloud deploys
-   where the origin changes between runs.
-   ------------------------------------------------------------ */
 const allowedOrigins = (process.env.ALLOW_ORIGIN || "http://localhost:3000")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
 
-console.log("🔧 CORS allowed origins:", allowedOrigins);
-
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no Origin (curl, Postman, server-to-server)
       if (!origin) return callback(null, true);
-
-      // Allow all origins if "*" is present
       if (allowedOrigins.includes("*")) return callback(null, true);
-
-      // Otherwise require an exact match
       if (allowedOrigins.includes(origin)) return callback(null, true);
-
       console.warn(`🚫 CORS blocked: ${origin}`);
       return callback(new Error(`CORS: origin ${origin} not allowed`));
     },
@@ -69,6 +55,14 @@ app.use(
 );
 
 app.use(express.json());
+
+/* ---------- Apply Tenant Middleware ---------- */
+app.use("/api", (req, res, next) => {
+  if (req.path.startsWith("/mpesa/callback")) {
+    return next();
+  }
+  return resolveTenant(req, res, next);
+});
 
 /* ---------- API routes ---------- */
 app.use("/api/auth",         authRouter);
@@ -90,10 +84,15 @@ app.use("/api/notices",      noticesRouter);
 app.use("/api/events",       require("./routes/events"));
 app.use("/api/mpesa",        require("./routes/mpesa"));
 app.use("/api/ahewa",        require("./routes/ahewa"));
-app.use("/api",              discoverRoutes);
 app.use("/api/pooling",      poolingRouter);
 app.use("/api/booking-payments", require("./routes/booking-payments"));
 app.use("/api/assistant", require("./routes/assistant"));
+
+// NEW: Mount the estate router
+app.use("/api/estate",       estateRouter);
+
+// Legacy discover routes
+app.use("/api",              discoverRoutes);
 
 /* ---------- Uploads ---------- */
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
@@ -112,5 +111,5 @@ app.use("/api", (req, res) => {
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Athi Soko Connect backend running at http://localhost:${PORT}`);
   console.log(`Serving frontend from ${FRONTEND_DIR}`);
-  startReconciler(60 * 1000);   // every 60 seconds
+  startReconciler(60 * 1000);
 });

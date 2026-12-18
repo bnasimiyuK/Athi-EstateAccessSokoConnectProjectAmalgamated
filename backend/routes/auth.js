@@ -1,7 +1,8 @@
-﻿/* ============================================================
-   routes/auth.js — login, me, logout, change-password,
+/* ============================================================
+   routes/auth.js � login, me, logout, change-password,
                     avatar upload, forgot / reset password
       Supports roles: admin, super-admin, security, resident, vendor
+      Modified for Multi-Tenancy (Mavoko Estates)
    ============================================================ */
 
 const express = require("express");
@@ -33,8 +34,10 @@ function signToken(user) {
       id:    user.id,
       role:  user.role,
       name:  user.name,
-      // AHEWA membership — false for admin / super-admin / security
+      // AHEWA membership � false for admin / super-admin / security
       ahewa: user.ahewa === true || user.ahewa === 1,
+      // MULTI-TENANT: Attach the estate to the token
+      estate_id: user.estate_id,
     },
     JWT_SECRET,
     { expiresIn: JWT_EXPIRES }
@@ -69,7 +72,7 @@ router.post("/login", async (req, res, next) => {
       }
       normalizedIdentifier = emailCheck.normalized;
     } else {
-      /* resident or vendor — phone */
+      /* resident or vendor � phone */
       const phoneCheck = normalizePhone(normalizedIdentifier);
       if (!phoneCheck.valid) {
         return res.status(400).json({ error: phoneCheck.reason });
@@ -88,6 +91,7 @@ router.post("/login", async (req, res, next) => {
 
     /* ---------- SUPER ADMIN ---------- */
     if (role === "super-admin") {
+      // Super Admins are global, so they don't check estate_id
       const r = await pool.request()
         .input("email", normalizedIdentifier.toLowerCase())
         .query("SELECT * FROM SuperAdmins WHERE email = @email");
@@ -101,6 +105,8 @@ router.post("/login", async (req, res, next) => {
             role:  "super-admin",
             name:  row.name,
             email: row.email,
+            // Super admin has no estate, but we pass null for safety
+            estate_id: null
           };
           mustChange = false;
         }
@@ -111,7 +117,8 @@ router.post("/login", async (req, res, next) => {
     if (role === "admin" || role === "security") {
       const result = await pool.request()
         .input("email", normalizedIdentifier.toLowerCase())
-        .query("SELECT * FROM Admins WHERE email = @email");
+        .input("estate_id", req.estate.id) // MULTI-TENANT CONSTRAINT
+        .query("SELECT * FROM Admins WHERE email = @email AND estate_id = @estate_id");
 
       if (result.recordset.length) {
         const row = result.recordset[0];
@@ -122,6 +129,7 @@ router.post("/login", async (req, res, next) => {
             role:  row.role,
             name:  row.full_name,
             email: row.email,
+            estate_id: row.estate_id
           };
           mustChange = !!row.must_change_password;
         }
@@ -132,11 +140,12 @@ router.post("/login", async (req, res, next) => {
     if (role === "resident") {
       const result = await pool.request()
         .input("phone", normalizedIdentifier)
+        .input("estate_id", req.estate.id) // MULTI-TENANT CONSTRAINT
         .query(`
           SELECT r.*, c.name AS court_name, c.phase
           FROM Residents r
           LEFT JOIN Courts c ON c.id = r.court_id
-          WHERE r.phone = @phone
+          WHERE r.phone = @phone AND r.estate_id = @estate_id
         `);
 
       if (result.recordset.length) {
@@ -174,6 +183,7 @@ router.post("/login", async (req, res, next) => {
             court:  row.court_name || null,
             phase:  row.phase || null,
             ahewa:  row.join_ahewa === true || row.join_ahewa === 1,
+            estate_id: row.estate_id
           };
           mustChange = !!row.must_change_password;
         }
@@ -184,6 +194,7 @@ router.post("/login", async (req, res, next) => {
     if (role === "vendor") {
       const result = await pool.request()
         .input("phone", normalizedIdentifier)
+        .input("estate_id", req.estate.id) // MULTI-TENANT CONSTRAINT
         .query(`
           SELECT
             p.*,
@@ -199,7 +210,7 @@ router.post("/login", async (req, res, next) => {
           FROM Providers p
           JOIN Residents r ON r.id = p.resident_id
           LEFT JOIN Courts c ON c.id = r.court_id
-          WHERE r.phone = @phone
+          WHERE r.phone = @phone AND p.estate_id = @estate_id
         `);
 
       if (result.recordset.length) {
@@ -232,6 +243,7 @@ router.post("/login", async (req, res, next) => {
             court:      row.court_name || null,
             phase:      row.court_phase || null,
             ahewa:      row.join_ahewa === true || row.join_ahewa === 1,
+            estate_id:  row.estate_id
           };
           mustChange = !!row.must_change_password;
         }
@@ -251,7 +263,7 @@ router.post("/login", async (req, res, next) => {
 
 /* ------------------------------------------------------------
    POST /api/auth/register-resident
-   Public self-registration — fully transactional.
+   Public self-registration � fully transactional.
    ------------------------------------------------------------ */
 router.post("/register-resident", async (req, res, next) => {
   const pool = await getPool();
@@ -311,16 +323,18 @@ router.post("/register-resident", async (req, res, next) => {
 
     const court = await pool.request()
       .input("courtId", courtIdInt)
-      .query("SELECT id FROM Courts WHERE id = @courtId");
+      .input("estate_id", req.estate.id) // MULTI-TENANT CONSTRAINT
+      .query("SELECT id FROM Courts WHERE id = @courtId AND estate_id = @estate_id");
     if (!court.recordset.length) {
-      return res.status(400).json({ error: "Court not found." });
+      return res.status(400).json({ error: "Court not found in this estate." });
     }
 
     const existing = await pool.request()
       .input("phone", normalizedPhone)
-      .query("SELECT id FROM Residents WHERE phone = @phone");
+      .input("estate_id", req.estate.id) // MULTI-TENANT CONSTRAINT
+      .query("SELECT id FROM Residents WHERE phone = @phone AND estate_id = @estate_id");
     if (existing.recordset.length) {
-      return res.status(409).json({ error: "Phone number already registered." });
+      return res.status(409).json({ error: "Phone number already registered in this estate." });
     }
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
@@ -340,13 +354,14 @@ router.post("/register-resident", async (req, res, next) => {
         .input("courtId",   courtIdInt)
         .input("hash",      passwordHash)
         .input("joinAHEWA", joinAHEWA ? 1 : 0)
+        .input("estate_id", req.estate.id) // MULTI-TENANT INSERT
         .query(`
           INSERT INTO Residents
             (full_name, phone, email, court_id, password_hash,
-             verified, must_change_password, join_ahewa)
+             verified, must_change_password, join_ahewa, estate_id)
           OUTPUT INSERTED.id
           VALUES
-            (@fullName, @phone, @email, @courtId, @hash, 0, 0, @joinAHEWA)
+            (@fullName, @phone, @email, @courtId, @hash, 0, 0, @joinAHEWA, @estate_id)
         `);
       const residentId = inserted.recordset[0].id;
 
@@ -360,11 +375,12 @@ router.post("/register-resident", async (req, res, next) => {
           .input("amt",  amount)
           .input("due",  dueDate)
           .input("type", type)
+          .input("estate_id", req.estate.id) // MULTI-TENANT INSERT
           .query(`
             INSERT INTO invoices
-              (resident_id, house_number, billing_month, amount_due, due_date, type)
+              (resident_id, house_number, billing_month, amount_due, due_date, type, estate_id)
             OUTPUT INSERTED.id
-            VALUES (@rid, @h, @m, @amt, @due, @type)
+            VALUES (@rid, @h, @m, @amt, @due, @type, @estate_id)
           `);
         return r.recordset[0].id;
       }
@@ -379,13 +395,14 @@ router.post("/register-resident", async (req, res, next) => {
           .input("ph",   phoneUsed ? phoneUsed.trim() : null)
           .input("date", now)
           .input("type", type)
+          .input("estate_id", req.estate.id) // MULTI-TENANT INSERT
           .query(`
             INSERT INTO payments
               (invoice_id, house_number, resident_id, amount, method, status,
-               mpesa_receipt, mpesa_phone, payment_date, entered_by, type)
+               mpesa_receipt, mpesa_phone, payment_date, entered_by, type, estate_id)
             VALUES
               (@inv, @h, @rid, @amt, 'mpesa', 'pending',
-               @rec, @ph, @date, @rid, @type)
+               @rec, @ph, @date, @rid, @type, @estate_id)
           `);
       }
 
@@ -438,7 +455,7 @@ router.post("/register-resident", async (req, res, next) => {
 });
 
 /* ------------------------------------------------------------
-   GET /api/auth/me — return current user from token
+   GET /api/auth/me � return current user from token
    ------------------------------------------------------------ */
 router.get("/me", requireAuth, (req, res) => {
   res.json({ user: req.user });
@@ -538,7 +555,7 @@ router.post("/logout", (req, res) => {
 
 
 /* ============================================================
-   Avatar upload — POST /api/auth/me/avatar
+   Avatar upload � POST /api/auth/me/avatar
    ============================================================ */
 const multer = require("multer");
 const path   = require("path");
@@ -618,14 +635,6 @@ router.post(
 
 /* ============================================================
    FORGOT / RESET PASSWORD
-
-   - The reset token is emailed in plain form but stored only as a
-     SHA-256 hash, so a database leak does not expose working links.
-   - Each token is tied to ONE account (user_id), so accounts that share
-     an email address cannot be reset by mistake.
-   - Vendors log in with the password stored on their RESIDENT record,
-     so vendors reset through the Residents table.
-   - Requires the user_id column: see sql/password_resets_user_id.sql
    ============================================================ */
 
 const RESET_ROLE_TABLE = {
@@ -654,9 +663,6 @@ function resetRateLimited(key, max = 5, windowMs = 15 * 60 * 1000) {
   return false;
 }
 
-/* The link in the email must point at the FRONTEND. Use FRONTEND_URL from
-   .env (e.g. http://localhost:3000 or your public URL). We deliberately do
-   not trust the request's Origin header for this. */
 function frontendBase() {
   return (process.env.FRONTEND_URL || "http://localhost:3000").replace(/\/+$/, "");
 }
@@ -688,7 +694,6 @@ router.post("/forgot-password", async (req, res, next) => {
       .input("email", email)
       .query(`SELECT id FROM ${table} WHERE LOWER(email) = @email`);
 
-    /* Same answer whether or not the account exists (no account probing) */
     if (found.recordset.length === 0) {
       return res.json({ ok: true });
     }
@@ -701,7 +706,6 @@ router.post("/forgot-password", async (req, res, next) => {
     const rawToken = crypto.randomBytes(32).toString("hex");
     const expires  = new Date(Date.now() + 60 * 60 * 1000);
 
-    /* Older unused links for this account stop working */
     await pool.request()
       .input("email", email)
       .input("role",  role)
@@ -723,24 +727,8 @@ router.post("/forgot-password", async (req, res, next) => {
       await sendMail({
         to: email,
         subject: "Reset your Athi Soko password",
-        text:
-`Hello,
-
-You requested a password reset for your Athi Soko account.
-
-Open this link to set a new password (valid for 1 hour):
-${link}
-
-If you didn't request this, you can ignore this email.
-
-- Athi Highway Estate`,
-        html:
-`<p>Hello,</p>
-<p>You requested a password reset for your Athi Soko account.</p>
-<p><a href="${link}" style="background:#c8862a;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;">Reset your password</a></p>
-<p>Or copy this URL: <br><code>${link}</code></p>
-<p>This link is valid for 1 hour. If you didn't request this, you can ignore this email.</p>
-<p>- Athi Highway Estate</p>`,
+        text: `Hello,\n\nYou requested a password reset for your Athi Soko account.\n\nOpen this link to set a new password (valid for 1 hour):\n${link}\n\nIf you didn't request this, you can ignore this email.\n\n- Athi Highway Estate`,
+        html: `<p>Hello,</p><p>You requested a password reset for your Athi Soko account.</p><p><a href="${link}">Reset your password</a></p><p>Or copy this URL: <br><code>${link}</code></p><p>This link is valid for 1 hour. If you didn't request this, you can ignore this email.</p><p>- Athi Highway Estate</p>`,
       });
     } catch (mailErr) {
       console.warn("[forgot-password] email failed:", mailErr.message);
@@ -760,7 +748,6 @@ router.post("/reset-password", async (req, res, next) => {
       return res.status(400).json({ error: "Token and password are required." });
     }
 
-    /* Same password rules as registration */
     const pwCheck = validatePassword(password);
     if (!pwCheck.valid) {
       return res.status(400).json({ error: pwCheck.reason });
@@ -788,7 +775,6 @@ router.post("/reset-password", async (req, res, next) => {
     const table = RESET_ROLE_TABLE[row.role];
     if (!table) return res.status(400).json({ error: "Unknown role." });
 
-    /* Claim the link first so it can only be used once (even if clicked twice) */
     const claim = await pool.request()
       .input("id", row.id)
       .query(`UPDATE password_resets SET used = 1 WHERE id = @id AND used = 0`);

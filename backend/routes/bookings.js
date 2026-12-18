@@ -1,5 +1,5 @@
 ﻿/* ============================================================
-   routes/bookings.js — SQL Server bookings API
+   routes/bookings.js — SQL Server bookings API (Multi-Tenant)
    ============================================================ */
 
 "use strict";
@@ -82,8 +82,10 @@ function escapeLike(value) {
  * Bind all caller filters to a query request and return the shared WHERE.
  * This helper is used for both count and data queries.
  */
-function applyBookingFilters(request, filters) {
-  const conditions = [];
+function applyBookingFilters(request, filters, estateId) {
+  // MULTI-TENANT: Force every query to filter by the current estate
+  const conditions = ["b.estate_id = @estate_id"];
+  request.input("estate_id", estateId);
 
   if (filters.status) {
     conditions.push("b.status = @status");
@@ -142,6 +144,7 @@ router.get("/", requireAuth, async (req, res, next) => {
   try {
     const pool = await getPool();
     const { role, id } = req.user;
+    const estateId = req.estate.id; // MULTI-TENANT
 
     const status = String(req.query.status || "").trim();
     const paymentStatus = String(req.query.paymentStatus || "")
@@ -199,7 +202,8 @@ router.get("/", requireAuth, async (req, res, next) => {
       const residentResult = await pool
         .request()
         .input("id", id)
-        .query("SELECT phone FROM Residents WHERE id = @id");
+        .input("estate_id", estateId) // MULTI-TENANT
+        .query("SELECT phone FROM Residents WHERE id = @id AND estate_id = @estate_id");
 
       phone = residentResult.recordset[0]?.phone;
 
@@ -244,7 +248,7 @@ router.get("/", requireAuth, async (req, res, next) => {
     );
 
     const whereRequest = pool.request();
-    const whereClause = applyBookingFilters(whereRequest, filters);
+    const whereClause = applyBookingFilters(whereRequest, filters, estateId);
 
     if (paginated) {
       const countResult = await whereRequest.query(`
@@ -260,7 +264,7 @@ router.get("/", requireAuth, async (req, res, next) => {
       const offset = (page - 1) * limit;
 
       const dataRequest = pool.request();
-      applyBookingFilters(dataRequest, filters);
+      applyBookingFilters(dataRequest, filters, estateId);
       dataRequest.input("offset", offset);
       dataRequest.input("limit", limit);
 
@@ -343,13 +347,15 @@ router.post("/", async (req, res, next) => {
     }
 
     const pool = await getPool();
+    const estateId = req.estate.id; // MULTI-TENANT
 
     // A logged-in resident can only create a booking using their own phone.
     if (req.user?.role === "resident") {
       const residentResult = await pool
         .request()
         .input("id", req.user.id)
-        .query("SELECT phone FROM Residents WHERE id = @id");
+        .input("estate_id", estateId) // MULTI-TENANT
+        .query("SELECT phone FROM Residents WHERE id = @id AND estate_id = @estate_id");
 
       if (residentResult.recordset[0]?.phone) {
         residentPhone = residentResult.recordset[0].phone;
@@ -364,14 +370,15 @@ router.post("/", async (req, res, next) => {
       .input("notes", notes)
       .input("residentName", residentName)
       .input("residentPhone", residentPhone)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         INSERT INTO Bookings
           (provider_id, service, job_date, notes,
-           resident_name, resident_phone, status, reviewed)
+           resident_name, resident_phone, status, reviewed, estate_id)
         OUTPUT INSERTED.*
         VALUES
           (@providerId, @service, @job_date, @notes,
-           @residentName, @residentPhone, 'requested', 0)
+           @residentName, @residentPhone, 'requested', 0, @estate_id)
       `);
 
     const bookingId = inserted.recordset[0].id;
@@ -379,6 +386,7 @@ router.post("/", async (req, res, next) => {
     const enriched = await pool
       .request()
       .input("id", bookingId)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         SELECT
           b.*,
@@ -386,7 +394,7 @@ router.post("/", async (req, res, next) => {
           CAST(NULL AS INT) AS review_rating
         FROM Bookings b
         LEFT JOIN Providers p ON p.id = b.provider_id
-        WHERE b.id = @id
+        WHERE b.id = @id AND b.estate_id = @estate_id
       `);
 
     return res.status(201).json(bookingToJson(enriched.recordset[0]));
@@ -417,14 +425,16 @@ router.patch("/:id", requireAuth, async (req, res, next) => {
     }
 
     const pool = await getPool();
+    const estateId = req.estate.id; // MULTI-TENANT
 
     const bookingResult = await pool
       .request()
       .input("id", id)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         SELECT provider_id, resident_phone, amount, payment_status
         FROM Bookings
-        WHERE id = @id
+        WHERE id = @id AND estate_id = @estate_id
       `);
 
     const booking = bookingResult.recordset[0];
@@ -443,7 +453,8 @@ router.patch("/:id", requireAuth, async (req, res, next) => {
       const residentResult = await pool
         .request()
         .input("id", userId)
-        .query("SELECT phone FROM Residents WHERE id = @id");
+        .input("estate_id", estateId) // MULTI-TENANT
+        .query("SELECT phone FROM Residents WHERE id = @id AND estate_id = @estate_id");
 
       const residentPhone = residentResult.recordset[0]?.phone;
       isOwnerResident =
@@ -554,6 +565,7 @@ router.patch("/:id", requireAuth, async (req, res, next) => {
     const updated = await pool
       .request()
       .input("id", id)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         SELECT
           b.*,
@@ -566,7 +578,7 @@ router.patch("/:id", requireAuth, async (req, res, next) => {
           FROM Reviews r
           WHERE r.booking_id = b.id
         ) review
-        WHERE b.id = @id
+        WHERE b.id = @id AND b.estate_id = @estate_id
       `);
 
     return res.json(bookingToJson(updated.recordset[0]));
@@ -574,6 +586,7 @@ router.patch("/:id", requireAuth, async (req, res, next) => {
     return next(error);
   }
 });
+
 router.get("/:id/receipt", requireAuth, async (req, res, next) => {
   try {
     const bookingId = Number.parseInt(req.params.id, 10);
@@ -583,9 +596,12 @@ router.get("/:id/receipt", requireAuth, async (req, res, next) => {
     }
 
     const pool = await getPool();
+    const estateId = req.estate.id; // MULTI-TENANT
+
     const r = await pool
       .request()
       .input("id", bookingId)
+      .input("estate_id", estateId) // MULTI-TENANT
       .query(`
         SELECT
           b.id,
@@ -608,7 +624,7 @@ router.get("/:id/receipt", requireAuth, async (req, res, next) => {
         FROM Bookings b
         LEFT JOIN Residents resident ON resident.id = b.resident_id
         LEFT JOIN Providers provider ON provider.id = b.provider_id
-        WHERE b.id = @id
+        WHERE b.id = @id AND b.estate_id = @estate_id
       `);
 
     const receipt = r.recordset[0];

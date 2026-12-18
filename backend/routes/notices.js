@@ -1,7 +1,7 @@
 /* ============================================================
-   routes/notices.js — Notice Board CRUD
+   routes/notices.js — Notice Board CRUD (Multi-Tenant)
    Backed by the `Notices` table (id, label, text, active, created_at,
-   plus new columns: title, category, pinned, author_id, author_name, updated_at)
+   plus new columns: title, category, pinned, author_id, author_name, updated_at, estate_id)
 
      GET    /api/notices          — list (public)
      GET    /api/notices/:id      — one
@@ -34,7 +34,10 @@ router.get("/", async (req, res, next) => {
 
     const pool = await getPool();
     const rq   = pool.request();
-    const where = [];
+
+    // MULTI-TENANT: Show notices for this estate, PLUS global Mavoko notices (estate_id IS NULL)
+    const where = ["(estate_id = @estate_id OR estate_id IS NULL)"];
+    rq.input("estate_id", req.estate.id);
 
     if (active !== "all") {
       where.push("active = @active");
@@ -50,11 +53,11 @@ router.get("/", async (req, res, next) => {
     }
     rq.input("lim", lim);
 
-    const whereSql = where.length ? "WHERE " + where.join(" AND ") : "";
+    const whereSql = "WHERE " + where.join(" AND ");
     const result = await rq.query(`
       SELECT TOP (@lim)
              id, label, title, text, category, pinned, active,
-             author_id, author_name, created_at, updated_at
+             author_id, author_name, created_at, updated_at, estate_id
       FROM   Notices
       ${whereSql}
       ORDER BY pinned DESC, created_at DESC
@@ -69,8 +72,13 @@ router.get("/:id", async (req, res, next) => {
   try {
     const id = parseInt(req.params.id, 10);
     const pool = await getPool();
-    const r = await pool.request().input("id", id)
-      .query("SELECT * FROM Notices WHERE id = @id");
+
+    // MULTI-TENANT: Ensure the user can only view this notice if it belongs to their estate OR is global
+    const r = await pool.request()
+      .input("id", id)
+      .input("estate_id", req.estate.id)
+      .query("SELECT * FROM Notices WHERE id = @id AND (estate_id = @estate_id OR estate_id IS NULL)");
+
     if (!r.recordset.length) return res.status(404).json({ error: "Not found." });
     res.json({ data: r.recordset[0] });
   } catch (err) { next(err); }
@@ -86,6 +94,11 @@ router.post("/",
       if (!bodyText) return res.status(400).json({ error: "text is required." });
 
       const pool = await getPool();
+
+      // MULTI-TENANT: Super Admins can post globally by passing `estate_id: null`.
+      // Estate Admins can only post to their own estate.
+      const targetEstateId = req.user.role === "super-admin" && req.body.isGlobal ? null : req.estate.id;
+
       const result = await pool.request()
         .input("label",       String(label || title || "Notice").slice(0, 120))
         .input("title",       title ? String(title).slice(0, 200) : (label ? String(label).slice(0, 200) : null))
@@ -94,10 +107,11 @@ router.post("/",
         .input("pinned",      pinned ? 1 : 0)
         .input("author_id",   req.user?.id ?? null)
         .input("author_name", req.user?.name || req.user?.full_name || null)
+        .input("estate_id",   targetEstateId) // <--- ADDED MULTI-TENANT
         .query(`
-          INSERT INTO Notices (label, title, text, category, pinned, active, author_id, author_name)
+          INSERT INTO Notices (label, title, text, category, pinned, active, author_id, author_name, estate_id)
           OUTPUT INSERTED.*
-          VALUES (@label, @title, @text, @category, @pinned, 1, @author_id, @author_name)
+          VALUES (@label, @title, @text, @category, @pinned, 1, @author_id, @author_name, @estate_id)
         `);
 
       res.status(201).json({ data: result.recordset[0] });
@@ -126,14 +140,21 @@ router.patch("/:id",
       if (!sets.length) return res.status(400).json({ error: "No fields to update." });
       sets.push("updated_at = SYSUTCDATETIME()");
 
+      // MULTI-TENANT: Super Admins can update any notice. Admins can only update their own estate's notices.
+      let whereClause = "WHERE id = @id";
+      if (req.user.role !== "super-admin") {
+        whereClause += " AND estate_id = @estate_id";
+        rq.input("estate_id", req.estate.id);
+      }
+
       const result = await rq.query(`
         UPDATE Notices
         SET ${sets.join(", ")}
         OUTPUT INSERTED.*
-        WHERE id = @id
+        ${whereClause}
       `);
 
-      if (!result.recordset.length) return res.status(404).json({ error: "Not found." });
+      if (!result.recordset.length) return res.status(404).json({ error: "Not found or unauthorized." });
       res.json({ data: result.recordset[0] });
     } catch (err) { next(err); }
   });
@@ -145,14 +166,24 @@ router.delete("/:id",
     try {
       const id = parseInt(req.params.id, 10);
       const pool = await getPool();
-      const r = await pool.request().input("id", id)
-        .query(`
-          UPDATE Notices
-          SET active = 0, updated_at = SYSUTCDATETIME()
-          OUTPUT INSERTED.id
-          WHERE id = @id
-        `);
-      if (!r.recordset.length) return res.status(404).json({ error: "Not found." });
+
+      // MULTI-TENANT: Super Admins can delete any notice. Admins can only delete their own estate's notices.
+      let whereClause = "WHERE id = @id";
+      const rq = pool.request().input("id", id);
+
+      if (req.user.role !== "super-admin") {
+        whereClause += " AND estate_id = @estate_id";
+        rq.input("estate_id", req.estate.id);
+      }
+
+      const r = await rq.query(`
+        UPDATE Notices
+        SET active = 0, updated_at = SYSUTCDATETIME()
+        OUTPUT INSERTED.id
+        ${whereClause}
+      `);
+
+      if (!r.recordset.length) return res.status(404).json({ error: "Not found or unauthorized." });
       res.status(204).end();
     } catch (err) { next(err); }
   });
