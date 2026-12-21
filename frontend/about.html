@@ -19,19 +19,36 @@
   .vp-btn--wa { background: #25D366; color: #fff !important; border: 1px solid #25D366; }
   .vp-btn--wa:hover { background: #1ebe57; border-color: #1ebe57; }
 
+  /* Floating WhatsApp button — raised above the AI assistant button */
   .vp-wa-float {
-    position: fixed; right: 20px; bottom: 20px; z-index: 999;
-    display: inline-flex; align-items: center; gap: 8px;
-    background: #25D366; color: #fff; padding: 12px 18px;
-    border-radius: 50px; font-weight: 600; font-size: 14px;
-    text-decoration: none; box-shadow: 0 6px 18px rgba(0,0,0,.22);
+    position: fixed;
+    right: 20px;
+    bottom: 90px; /* stacked above the chatbot icon at bottom:20px */
+    z-index: 998;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: #25D366;
+    color: #fff;
+    padding: 12px 18px;
+    border-radius: 50px;
+    font-weight: 600;
+    font-size: 14px;
+    text-decoration: none;
+    box-shadow: 0 6px 18px rgba(0,0,0,.22);
     transition: transform .15s ease, background .15s ease;
   }
   .vp-wa-float:hover { background: #1ebe57; transform: translateY(-2px); }
   .vp-wa-float i { font-size: 20px; }
+
   @media (max-width: 640px) {
     .vp-wa-float span { display: none; }
-    .vp-wa-float { padding: 14px; border-radius: 50%; }
+    .vp-wa-float {
+      padding: 14px;
+      border-radius: 50%;
+      right: 16px;
+      bottom: 86px; /* keep clear of the AI bot on mobile too */
+    }
   }
 
   /* Role emails summary trigger */
@@ -562,7 +579,7 @@
   </div>
 </div>
 
-<!-- Floating WhatsApp button -->
+<!-- Floating WhatsApp button (raised to avoid overlap with AI assistant) -->
 <a href="https://wa.me/254769189279?text=Hello%20Athi%20Highway%20Estate%2C%20I%20would%20like%20to%20inquire."
    class="vp-wa-float" target="_blank" rel="noopener" aria-label="Chat with Athi Highway Estate on WhatsApp">
   <i class="fab fa-whatsapp"></i>
@@ -594,12 +611,10 @@
   openBtn.addEventListener("click", openModal);
   closeBtn.addEventListener("click", closeModal);
 
-  // click outside to close
   modal.addEventListener("click", function (e) {
     if (e.target === modal) closeModal();
   });
 
-  // ESC to close
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") closeModal();
   });
