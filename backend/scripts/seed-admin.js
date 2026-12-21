@@ -8,7 +8,7 @@ require("dotenv").config();
 const bcrypt = require("bcryptjs");
 const { getPool } = require("../db");
 
-const ADMIN_EMAIL    = "beverly.kongani@gmail.com";
+const ADMIN_EMAIL    = "athi.highway@gmail.com";
 const ADMIN_NAME     = "Beverly Kong'ani";
 const ADMIN_PASSWORD = "Admin@2025";
 

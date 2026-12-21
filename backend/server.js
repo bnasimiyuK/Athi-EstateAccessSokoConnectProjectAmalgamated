@@ -5,6 +5,7 @@
 require("dotenv").config();
 
 console.log("🔧 ALLOW_ORIGIN =", process.env.ALLOW_ORIGIN || "(not set)");
+console.log("🔧 WHATSAPP_WEBHOOK =", process.env.WHATSAPP_VERIFY_TOKEN ? "configured" : "(not set)");
 
 const express = require("express");
 const cors = require("cors");
@@ -28,9 +29,12 @@ const discoverRoutes     = require("./routes/discover");
 const poolingRouter      = require("./routes/pooling");
 const { startReconciler } = require("./jobs/reconcilePending");
 
-// NEW: Load the estate routes and tenant middleware
+// Load the estate routes and tenant middleware
 const estateRouter = require("./routes/estate");
 const { resolveTenant } = require("./middleware/tenant");
+
+// WhatsApp webhook router (auto-feedback on incoming chats)
+const whatsappRouter = require("./routes/whatsapp");
 
 const app = express();
 const PORT = process.env.PORT || 4050;
@@ -58,7 +62,11 @@ app.use(express.json());
 
 /* ---------- Apply Tenant Middleware ---------- */
 app.use("/api", (req, res, next) => {
-  if (req.path.startsWith("/mpesa/callback")) {
+  // Skip tenant resolution for Meta callbacks & WhatsApp webhook
+  if (
+    req.path.startsWith("/mpesa/callback") ||
+    req.path.startsWith("/whatsapp/webhook")
+  ) {
     return next();
   }
   return resolveTenant(req, res, next);
@@ -86,9 +94,12 @@ app.use("/api/mpesa",        require("./routes/mpesa"));
 app.use("/api/ahewa",        require("./routes/ahewa"));
 app.use("/api/pooling",      poolingRouter);
 app.use("/api/booking-payments", require("./routes/booking-payments"));
-app.use("/api/assistant", require("./routes/assistant"));
+app.use("/api/assistant",    require("./routes/assistant"));
+app.use("/api/contact", require("./routes/contact"));
+// Mount WhatsApp webhook router (single mount)
+app.use("/api/whatsapp",     whatsappRouter);
 
-// NEW: Mount the estate router
+// Mount the estate router
 app.use("/api/estate",       estateRouter);
 
 // Legacy discover routes

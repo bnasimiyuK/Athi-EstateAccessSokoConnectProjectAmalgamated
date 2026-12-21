@@ -11,6 +11,107 @@
 <link rel="stylesheet" href="css/styles.css" />
 <link rel="stylesheet" href="css/about-theme.css?v=1" />
 <link rel="icon" href="data:," />
+
+<style>
+  /* WhatsApp styling accents */
+  .vp-contact-card--wa .vp-contact-icon { background: #25D366; color: #fff; }
+  .vp-contact-card--wa a { color: #128C7E; font-weight: 600; }
+  .vp-btn--wa { background: #25D366; color: #fff !important; border: 1px solid #25D366; }
+  .vp-btn--wa:hover { background: #1ebe57; border-color: #1ebe57; }
+
+  .vp-wa-float {
+    position: fixed; right: 20px; bottom: 20px; z-index: 999;
+    display: inline-flex; align-items: center; gap: 8px;
+    background: #25D366; color: #fff; padding: 12px 18px;
+    border-radius: 50px; font-weight: 600; font-size: 14px;
+    text-decoration: none; box-shadow: 0 6px 18px rgba(0,0,0,.22);
+    transition: transform .15s ease, background .15s ease;
+  }
+  .vp-wa-float:hover { background: #1ebe57; transform: translateY(-2px); }
+  .vp-wa-float i { font-size: 20px; }
+  @media (max-width: 640px) {
+    .vp-wa-float span { display: none; }
+    .vp-wa-float { padding: 14px; border-radius: 50%; }
+  }
+
+  /* Role emails summary trigger */
+  .vp-role-emails-trigger {
+    cursor: pointer;
+    text-align: left;
+    width: 100%;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    padding: 0;
+  }
+  .vp-role-emails-trigger:hover .vp-contact-icon {
+    background: #16233f;
+    color: #fff;
+  }
+  .vp-role-emails-trigger .vp-role-hint {
+    display: inline-block;
+    margin-top: 4px;
+    font-size: 0.8em;
+    color: #128C7E;
+    font-weight: 600;
+  }
+
+  /* Role emails modal */
+  .vp-modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,.55);
+    display: none; align-items: center; justify-content: center;
+    z-index: 1000; padding: 16px;
+  }
+  .vp-modal-backdrop.is-open { display: flex; }
+  .vp-modal {
+    background: #fff; border-radius: 14px; max-width: 520px; width: 100%;
+    max-height: 90vh; overflow-y: auto; padding: 22px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.35);
+    font-family: inherit;
+  }
+  .vp-modal h3 { margin: 0 0 6px; font-size: 1.25rem; }
+  .vp-modal p.vp-modal-sub { margin: 0 0 16px; color: #555; font-size: 0.92rem; }
+  .vp-modal-close {
+    float: right; background: transparent; border: 0; font-size: 1.4rem;
+    cursor: pointer; color: #333; line-height: 1;
+  }
+  .vp-modal-close:hover { color: #c00; }
+
+  .vp-role-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .vp-role-list li {
+    display: flex; align-items: center; gap: 12px;
+    border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px 12px;
+  }
+  .vp-role-list .vp-role-ic {
+    width: 36px; height: 36px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #16233f; color: #fff; flex: 0 0 36px; font-size: 16px;
+  }
+  .vp-role-list .vp-role-info { flex: 1; min-width: 0; }
+  .vp-role-list .vp-role-info b { display: block; font-size: 0.95rem; }
+  .vp-role-list .vp-role-info a {
+    display: block; font-size: 0.88rem; word-break: break-all;
+    color: #128C7E; text-decoration: none;
+  }
+  .vp-role-list .vp-role-info a:hover { text-decoration: underline; }
+  .vp-role-list .vp-role-mail-btn {
+    background: #16233f; color: #fff; text-decoration: none;
+    padding: 6px 10px; border-radius: 8px; font-size: 0.8rem;
+    white-space: nowrap;
+  }
+  .vp-role-list .vp-role-mail-btn:hover { background: #c8862a; }
+
+  /* Make select look consistent */
+  .vp-contact-form select {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font: inherit;
+    background: #fff;
+  }
+</style>
 </head>
 
 <body class="discover-body has-sidebar">
@@ -76,13 +177,12 @@
       <i class="fas fa-calendar-day" aria-hidden="true"></i>
       <span>AHEWA Event</span>
     </a>
-    
-    <!-- SECURITY VISITORS - Fixed Icon (fa-shield-alt) -->
+
     <a href="security-visitors.html" data-nav="security-visitors.html" data-roles="security,admin,super-admin" hidden>
       <i class="fas fa-shield-alt" aria-hidden="true"></i>
       <span>Security - Visitors</span>
     </a>
-    
+
     <a href="admin.html" data-nav="admin.html" data-roles="admin,super-admin" hidden>
       <i class="fas fa-user-shield" aria-hidden="true"></i>
       <span>Admin</span>
@@ -91,8 +191,7 @@
       <i class="fas fa-crown" aria-hidden="true"></i>
       <span>Super Admin</span>
     </a>
-    
-    <!-- CAR POOLING LINK - Visible to all logged-in users -->
+
     <a href="pooling.html" data-nav="pooling.html">
       <i class="fas fa-car-side" aria-hidden="true"></i>
       <span>Car Pooling &amp; Hailing</span>
@@ -110,7 +209,7 @@
 <button class="side-rail__toggle" id="side-rail-toggle" aria-label="Toggle navigation" type="button">
   <i class="fas fa-bars"></i>
 </button>
-<div class="side-rail__backdrop" id="side-rail-backdrop"></div>
+<div class="side-rail__backdrop" id="side-rail__backdrop"></div>
 
 <!-- ============================================================
      PAGE CONTENT
@@ -124,12 +223,9 @@
     </div>
   </div>
 
-  <!-- HERO — full-bleed video with CENTERED text -->
+  <!-- HERO -->
   <section class="vp-hero">
-    <video
-      class="vp-hero_bg"
-      autoplay muted loop playsinline
-      poster="assets/Video/poster.jpg">
+    <video class="vp-hero_bg" autoplay muted loop playsinline poster="assets/Video/poster.jpg">
       <source src="assets/Gallery/Hero.webm" type="video/webm">
       <source src="assets/Hero-video.mp4" type="video/mp4">
     </video>
@@ -138,19 +234,19 @@
 
     <div class="vp-hero_content">
       <h1 class="vp-hero_title">Athi Highway Estate</h1>
-      <p class="vp-hero_sub">
-        A community built on trust, safety and transparency
-      </p>
+      <p class="vp-hero_sub">A community built on trust, safety and transparency</p>
       <div class="vp-hero_actions">
         <a href="#resident-portal" class="vp-btn vp-btn--solid">Join the Resident Portal</a>
         <a href="#neighbourhood" class="vp-btn vp-btn--outline">Learn About AHE</a>
+        <a href="https://wa.me/254769189279?text=Hello%20Athi%20Highway%20Estate%2C%20I%20would%20like%20to%20inquire%20about%20the%20estate."
+           target="_blank" rel="noopener" class="vp-btn vp-btn--wa">
+          <i class="fab fa-whatsapp"></i> WhatsApp Us
+        </a>
       </div>
     </div>
 
     <div class="vp-hero_dots" aria-hidden="true">
-      <span class="is-active"></span>
-      <span></span>
-      <span></span>
+      <span class="is-active"></span><span></span><span></span>
     </div>
   </section>
 
@@ -159,7 +255,6 @@
     <!-- Everything You Need in One Place -->
     <section class="vp-section vp-section--light">
       <h2 class="vp-title">Everything You Need in One Place</h2>
-
       <div class="vp-cards-4">
         <div class="vp-card">
           <div class="vp-card_head">
@@ -169,7 +264,6 @@
           <p>Pay estate subscriptions and track your payments in one place.</p>
           <a href="billing.html" class="vp-card_btn">Pay Subscription</a>
         </div>
-
         <div class="vp-card">
           <div class="vp-card_head">
             <span class="vp-card_icon"><i class="fas fa-user-friends"></i></span>
@@ -178,7 +272,6 @@
           <p>Invite visitors, manage access passes, and report security incidents.</p>
           <a href="visitors.html" class="vp-card_btn">Manage Visitors</a>
         </div>
-
         <div class="vp-card">
           <div class="vp-card_head">
             <span class="vp-card_icon"><i class="fas fa-bullhorn"></i></span>
@@ -187,7 +280,6 @@
           <p>Security alerts, utility notices, and community announcements.</p>
           <a href="notices.html" class="vp-card_btn">View Notices</a>
         </div>
-
         <div class="vp-card">
           <div class="vp-card_head">
             <span class="vp-card_icon"><i class="fas fa-tools"></i></span>
@@ -205,11 +297,7 @@
         <div class="vp-app-copy">
           <span class="vp-eyebrow">RESIDENT APP</span>
           <h3>Download the Athi Soko Connect app</h3>
-          <p>
-            Install the official Android app for quick access to notices,
-            payments, and community updates. Scan the QR code or tap the button
-            to download the latest APK.
-          </p>
+          <p>Install the official Android app for quick access to notices, payments, and community updates. Scan the QR code or tap the button to download the latest APK.</p>
           <p class="vp-app-meta">
             Latest build <span data-apk-version>v3.0.0</span> ·
             published <span data-apk-date>recently</span> ·
@@ -230,7 +318,7 @@
       </div>
     </section>
 
-    <!-- Join the Resident Portal banner -->
+    <!-- Join the Resident Portal -->
     <section class="vp-section" id="resident-portal">
       <div class="vp-join">
         <h3>Join the Athi Soko Connect Resident Portal</h3>
@@ -245,29 +333,17 @@
     <section class="vp-section" id="neighbourhood">
       <header class="vp-section-head">
         <h2 class="vp-title vp-title--left">Our Neighbourhood</h2>
-        <span class="vp-location-tag">
-          <i class="fas fa-map-marker-alt"></i> Athi River, Machakos County
-        </span>
+        <span class="vp-location-tag"><i class="fas fa-map-marker-alt"></i> Athi River, Machakos County</span>
       </header>
-
       <p class="vp-section-lead">
-        Perfectly situated along the Nairobi&ndash;Mombasa highway, Athi Highway
-        Estate offers a serene gated community experience with modern amenities
-        and convenient access to Nairobi.
+        Perfectly situated along the Nairobi&ndash;Mombasa highway, Athi Highway Estate offers a serene gated community experience with modern amenities and convenient access to Nairobi.
       </p>
-
       <div class="vp-map">
-        <iframe
-          title="Map of Gimu Estates, Athi River"
+        <iframe title="Map of Gimu Estates, Athi River"
           src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3988.7482!2d36.9955358!3d-1.4426256!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x182f75659c67bfcd%3A0x55149041dede5bfa!2sGimu%20Estates!5e0!3m2!1sen!2ske!4v1"
-          width="100%" height="100%"
-          style="border:0; display:block;"
-          allowfullscreen=""
-          loading="lazy"
-          referrerpolicy="no-referrer-when-downgrade">
-        </iframe>
+          width="100%" height="100%" style="border:0; display:block;"
+          allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
       </div>
-
       <div class="vp-map-foot">
         <a href="https://www.google.com/maps/place/Gimu+Estates/@-1.4426256,36.9977248,657m/data=!3m2!1e3!4b1!4m6!3m5!1s0x182f75659c67bfcd:0x55149041dede5bfa!8m2!3d-1.4426256!4d36.9977248!16s%2Fg%2F11np2yf96j"
            target="_blank" rel="noopener" class="vp-link">
@@ -280,71 +356,30 @@
     <section class="vp-section">
       <header class="vp-section-head">
         <h2 class="vp-title vp-title--left">About Athi Highway Estate</h2>
-        <span class="vp-location-tag">
-          <i class="fas fa-circle-info"></i>Athi-led governance
-        </span>
+        <span class="vp-location-tag"><i class="fas fa-circle-info"></i>Athi-led governance</span>
       </header>
-
       <div class="vp-vm-grid">
         <div class="vp-vm-card">
           <span class="vp-eyebrow">OUR VISION</span>
           <h3>A safe, connected and self-reliant community.</h3>
-          <p>
-            To be the model estate community in Kenya - a place where every
-            household feels secure, every voice is heard, and residents work
-            together to build a clean, green and thriving environment for
-            generations to come.
-          </p>
+          <p>To be the model estate community in Kenya - a place where every household feels secure, every voice is heard, and residents work together to build a clean, green and thriving environment for generations to come.</p>
         </div>
         <div class="vp-vm-card">
           <span class="vp-eyebrow">OUR MISSION</span>
           <h3>To serve every resident with integrity, efficiency and care.</h3>
-          <p>
-            We will provide transparent governance, reliable shared services
-            (security, waste, water, road maintenance), and platforms that
-            connect residents to trusted local service providers.
-          </p>
+          <p>We will provide transparent governance, reliable shared services (security, waste, water, road maintenance), and platforms that connect residents to trusted local service providers.</p>
         </div>
       </div>
-
       <div class="vp-objectives">
         <h3>What we are working towards</h3>
         <div class="vp-cards-3">
-          <div class="vp-mini-card">
-            <i class="fas fa-shield-alt"></i>
-            <h4>Security &amp; Safety</h4>
-            <p>24/7 controlled access and rapid response with local authorities.</p>
-          </div>
-          <div class="vp-mini-card">
-            <i class="fas fa-broom"></i>
-            <h4>Clean Environment</h4>
-            <p>Reliable garbage collection, waste segregation, and clean common areas.</p>
-          </div>
-          <div class="vp-mini-card">
-            <i class="fas fa-water"></i>
-            <h4>Water &amp; Utilities</h4>
-            <p>Continuous supply, fair billing, and maintained infrastructure.</p>
-          </div>
-          <div class="vp-mini-card">
-            <i class="fas fa-road"></i>
-            <h4>Infrastructure</h4>
-            <p>Roads, drainage and street lighting kept functional and safe.</p>
-          </div>
-          <div class="vp-mini-card">
-            <i class="fas fa-handshake"></i>
-            <h4>Community Engagement</h4>
-            <p>Regular AHE meetings and open decision making.</p>
-          </div>
-          <div class="vp-mini-card">
-            <i class="fas fa-leaf"></i>
-            <h4>Sustainability</h4>
-            <p>Tree planting, energy efficiency and responsible resource use.</p>
-          </div>
-          <div class="vp-mini-card">
-            <i class="fas fa-coins"></i>
-            <h4>Financial Health</h4>
-            <p>Prudent budgeting, transparent accounting and timely audits.</p>
-          </div>
+          <div class="vp-mini-card"><i class="fas fa-shield-alt"></i><h4>Security &amp; Safety</h4><p>24/7 controlled access and rapid response with local authorities.</p></div>
+          <div class="vp-mini-card"><i class="fas fa-broom"></i><h4>Clean Environment</h4><p>Reliable garbage collection, waste segregation, and clean common areas.</p></div>
+          <div class="vp-mini-card"><i class="fas fa-water"></i><h4>Water &amp; Utilities</h4><p>Continuous supply, fair billing, and maintained infrastructure.</p></div>
+          <div class="vp-mini-card"><i class="fas fa-road"></i><h4>Infrastructure</h4><p>Roads, drainage and street lighting kept functional and safe.</p></div>
+          <div class="vp-mini-card"><i class="fas fa-handshake"></i><h4>Community Engagement</h4><p>Regular AHE meetings and open decision making.</p></div>
+          <div class="vp-mini-card"><i class="fas fa-leaf"></i><h4>Sustainability</h4><p>Tree planting, energy efficiency and responsible resource use.</p></div>
+          <div class="vp-mini-card"><i class="fas fa-coins"></i><h4>Financial Health</h4><p>Prudent budgeting, transparent accounting and timely audits.</p></div>
         </div>
       </div>
     </section>
@@ -353,10 +388,7 @@
     <section class="vp-section" id="contact">
       <header class="vp-section-head vp-section-head--center">
         <h2 class="vp-title">Get in Touch</h2>
-        <p class="vp-section-sub">
-          Have questions about living in Athi Highway Estate or need to reach
-          the Residents Association?
-        </p>
+        <p class="vp-section-sub">Have questions about living in Athi Highway Estate or need to reach the Residents Association?</p>
       </header>
 
       <div class="vp-contact-grid">
@@ -365,17 +397,28 @@
             <span class="vp-contact-icon"><i class="fas fa-phone"></i></span>
             <div>
               <b>Call Us</b>
-              <a href="tel:+254721249825">+254 721 249 825</a>
+              <a href="tel:+254769189279">+254 769 189 279</a>
             </div>
           </div>
 
-          <div class="vp-contact-card">
-            <span class="vp-contact-icon"><i class="fas fa-envelope"></i></span>
+          <div class="vp-contact-card vp-contact-card--wa">
+            <span class="vp-contact-icon"><i class="fab fa-whatsapp"></i></span>
             <div>
-              <b>Email Us</b>
-              <a href="mailto:beverly.kongani@gmail.com">beverly.kongani@gmail.com</a>
+              <b>WhatsApp Us</b>
+              <a href="https://wa.me/254769189279?text=Hello%20Athi%20Highway%20Estate%2C%20I%20have%20an%20inquiry."
+                 target="_blank" rel="noopener">+254 769 189 279</a>
             </div>
           </div>
+
+          <!-- Grouped Role Emails Card (opens modal) -->
+          <button type="button" class="vp-contact-card vp-role-emails-trigger" id="open-role-emails" aria-haspopup="dialog">
+            <span class="vp-contact-icon"><i class="fas fa-envelopes-bulk"></i></span>
+            <div>
+              <b>Role Emails</b>
+              <span>General, Admin, AHEWA &amp; Security</span><br>
+              <span class="vp-role-hint">Click to view all email addresses →</span>
+            </div>
+          </button>
 
           <div class="vp-contact-card">
             <span class="vp-contact-icon"><i class="fas fa-map-marker-alt"></i></span>
@@ -401,18 +444,9 @@
           <div class="vp-form-row">
             <label>
               <span>Full Name</span>
-              <input
-                type="text"
-                name="name"
-                id="contact-name"
-                required
-                placeholder="Bev Nas"
-                autocomplete="name"
-                pattern="^[A-Za-z][A-Za-z '\-]*$"
-                title="Letters only - spaces, apostrophes and hyphens allowed"
-                minlength="2"
-                maxlength="60"
-              />
+              <input type="text" name="name" id="contact-name" required placeholder="Bev Nas" autocomplete="name"
+                     pattern="^[A-Za-z][A-Za-z '\-]*$" title="Letters only - spaces, apostrophes and hyphens allowed"
+                     minlength="2" maxlength="60" />
               <small class="vp-form-error" id="contact-name-error" hidden></small>
             </label>
             <label>
@@ -420,6 +454,16 @@
               <input type="email" name="email" required placeholder="bev@example.com" autocomplete="email" />
             </label>
           </div>
+
+          <label>
+            <span>Send To</span>
+            <select name="role" id="contact-role">
+              <option value="general">General Inquiries</option>
+              <option value="admin">Admin Office</option>
+              <option value="ahewa">AHEWA Office</option>
+              <option value="security">Security Desk</option>
+            </select>
+          </label>
 
           <label>
             <span>Subject</span>
@@ -449,11 +493,8 @@
     <section class="vp-section vp-section--light" id="privacy">
       <h2 class="vp-title vp-title--left">Privacy &amp; Data</h2>
       <p class="vp-section-lead">
-        We collect and process personal information only to the extent needed
-        to run estate services. We do not sell or share your data with third
-        parties for marketing.
+        We collect and process personal information only to the extent needed to run estate services. We do not sell or share your data with third parties for marketing.
       </p>
-
       <ol class="vp-privacy">
         <li><b>What we collect</b> Name, phone, email, house number, vehicle details and any information you submit.</li>
         <li><b>Why we collect it</b> To verify residents, manage visitor pre-registration, deliver access codes, and provide estate services.</li>
@@ -462,7 +503,7 @@
         <li><b>Sharing</b> Only with trusted providers and public authorities where necessary. Never for advertising.</li>
         <li><b>Your rights</b> Request access, correction or deletion by emailing AHE.</li>
         <li><b>Data security</b> Password protection, encrypted connections, role-based access and periodic audits.</li>
-        <li><b>Questions</b> Contact <a href="mailto:beverly.kongani@gmail.com">beverly.kongani@gmail.com</a>.</li>
+        <li><b>Questions</b> Contact <a href="mailto:athi.highway@gmail.com">athi.highway@gmail.com</a>.</li>
       </ol>
     </section>
 
@@ -477,8 +518,59 @@
   </footer>
 </div>
 
+<!-- Role Emails Modal -->
+<div class="vp-modal-backdrop" id="role-emails-modal" role="dialog" aria-modal="true" aria-labelledby="role-emails-title">
+  <div class="vp-modal">
+    <button type="button" class="vp-modal-close" id="close-role-emails" aria-label="Close role emails">&times;</button>
+    <h3 id="role-emails-title">Role Email Addresses</h3>
+    <p class="vp-modal-sub">Choose a department to email directly from your mail app.</p>
+
+    <ul class="vp-role-list">
+      <li>
+        <span class="vp-role-ic"><i class="fas fa-envelope"></i></span>
+        <div class="vp-role-info">
+          <b>General Inquiries</b>
+          <a href="mailto:athi.highway@gmail.com">athi.highway@gmail.com</a>
+        </div>
+        <a class="vp-role-mail-btn" href="mailto:athi.highway@gmail.com">Email</a>
+      </li>
+      <li>
+        <span class="vp-role-ic"><i class="fas fa-user-shield"></i></span>
+        <div class="vp-role-info">
+          <b>Admin Office</b>
+          <a href="mailto:admin.athi.highway@gmail.com">admin.athi.highway@gmail.com</a>
+        </div>
+        <a class="vp-role-mail-btn" href="mailto:admin.athi.highway@gmail.com">Email</a>
+      </li>
+      <li>
+        <span class="vp-role-ic"><i class="fas fa-chart-pie"></i></span>
+        <div class="vp-role-info">
+          <b>AHEWA Office</b>
+          <a href="mailto:ahewa.athi.highway@gmail.com">ahewa.athi.highway@gmail.com</a>
+        </div>
+        <a class="vp-role-mail-btn" href="mailto:ahewa.athi.highway@gmail.com">Email</a>
+      </li>
+      <li>
+        <span class="vp-role-ic"><i class="fas fa-shield-alt"></i></span>
+        <div class="vp-role-info">
+          <b>Security Desk</b>
+          <a href="mailto:security.athi.highway@gmail.com">security.athi.highway@gmail.com</a>
+        </div>
+        <a class="vp-role-mail-btn" href="mailto:security.athi.highway@gmail.com">Email</a>
+      </li>
+    </ul>
+  </div>
+</div>
+
+<!-- Floating WhatsApp button -->
+<a href="https://wa.me/254769189279?text=Hello%20Athi%20Highway%20Estate%2C%20I%20would%20like%20to%20inquire."
+   class="vp-wa-float" target="_blank" rel="noopener" aria-label="Chat with Athi Highway Estate on WhatsApp">
+  <i class="fab fa-whatsapp"></i>
+  <span>Chat with us</span>
+</a>
+
 <!-- ========== SCRIPTS ========== -->
- <script src="js/estate-picker.js?v=1"></script>
+<script src="js/estate-picker.js?v=1"></script>
 <script src="js/auth.js?v=8"></script>
 <script src="js/api.js?v=14"></script>
 <script src="js/main.js?v=11"></script>
@@ -487,5 +579,31 @@
 <script src="js/latest-release.js?v=1"></script>
 <script src="js/table-tools.js?v=1"></script>
 <script src="js/assistant.js"></script>
+
+<!-- Modal open/close logic -->
+<script>
+(function () {
+  const openBtn  = document.getElementById("open-role-emails");
+  const modal    = document.getElementById("role-emails-modal");
+  const closeBtn = document.getElementById("close-role-emails");
+  if (!openBtn || !modal || !closeBtn) return;
+
+  function openModal() { modal.classList.add("is-open"); }
+  function closeModal() { modal.classList.remove("is-open"); }
+
+  openBtn.addEventListener("click", openModal);
+  closeBtn.addEventListener("click", closeModal);
+
+  // click outside to close
+  modal.addEventListener("click", function (e) {
+    if (e.target === modal) closeModal();
+  });
+
+  // ESC to close
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeModal();
+  });
+})();
+</script>
 </body>
 </html>

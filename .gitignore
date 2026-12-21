@@ -76,3 +76,8 @@ android/local.properties
 *.bak
 *.bak-*
 *.jks
+
+tools/cloudflared.exe
+tools/config.yml
+
+config.yml
